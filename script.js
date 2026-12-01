@@ -276,6 +276,8 @@ function confirmer({ titre = "Confirmation", message = "", bouton = "Confirmer",
 // Les admins nommés sont stockés dans Firestore : workspace/admins -> { list: [pseudos] }
 const SUPER_ADMIN = "Dev";
 let adminsExtra = [];
+let lobbiesListe = [];      // tous les lobbies (visibles seulement par les admins)
+let unsubLobbies = null;
 function estAdminPseudo(p) { return p === SUPER_ADMIN || adminsExtra.includes(p); }
 function estAdmin() { return estAdminPseudo(currentUsername); }
 function estSuperAdmin() { return currentUsername === SUPER_ADMIN; }
@@ -1361,10 +1363,36 @@ async function actionModeration(type, pseudo) {
     }
 }
 
+// Liste de tous les lobbies : réservée aux admins (Dev + admins nommés)
+function majEcouteLobbies() {
+    if (estAdmin() && !unsubLobbies) {
+        unsubLobbies = db.collection("lobbies").onSnapshot(snap => {
+            lobbiesListe = snap.docs.map(d => {
+                const x = d.data();
+                return { id: d.id, name: x.name || "(sans nom)", owner: x.owner || "", members: x.members || [] };
+            }).sort((a, b) => a.name.localeCompare(b.name));
+            redessinerAdmin();
+        }, e => console.error("Erreur d'écoute des lobbies:", e));
+    } else if (!estAdmin() && unsubLobbies) {
+        unsubLobbies();
+        unsubLobbies = null;
+        lobbiesListe = [];
+    }
+}
+
+// Un admin entre dans n'importe quel lobby sans mot de passe (sans être ajouté à la liste des membres)
+function rejoindreLobbyAdmin(l) {
+    if (!estAdmin() || scope.id === l.id) return;
+    fermerAdmin();
+    changerScope(scopeLobby(l.id, l.name));
+    afficherNotification(`Tu as rejoint le lobby "${l.name}"`);
+}
+
 // Liste des admins nommés par Dev (partagée en temps réel)
 function ecouterAdmins() {
     db.collection("workspace").doc("admins").onSnapshot(d => {
         adminsExtra = d.exists && Array.isArray(d.data().list) ? d.data().list : [];
+        majEcouteLobbies();
         appliquerDroits();
         renderMessages();
         redessinerAdmin();
@@ -1428,6 +1456,33 @@ function redessinerAdmin() {
         if (!banni) actions.appendChild(creerBtn('ban', 'Bannir', p, true));
         boxMembres.appendChild(row);
     });
+
+    // Lobbies : visible par Dev et les admins nommés, accès direct sans mot de passe
+    const secLobbies = document.getElementById('adminLobbiesSection');
+    if (secLobbies) {
+        secLobbies.style.display = estAdmin() ? '' : 'none';
+        if (estAdmin()) {
+            const boxLobbies = document.getElementById('adminLobbies');
+            boxLobbies.innerHTML = "";
+            if (!lobbiesListe.length) boxLobbies.innerHTML = '<p class="admin-empty">Aucun lobby pour le moment.</p>';
+            lobbiesListe.forEach(l => {
+                const ici = scope.id === l.id;
+                const row = document.createElement('div');
+                row.className = 'admin-row';
+                const nb = l.members.length;
+                row.innerHTML = `<div class="admin-user"><span class="admin-name">${escapeHtml(l.name)}</span><em class="admin-tag">${nb} membre${nb > 1 ? 's' : ''}</em>${l.owner ? `<em class="admin-tag">par ${escapeHtml(l.owner)}</em>` : ''}${ici ? '<em class="admin-tag">ici</em>' : ''}</div><div class="admin-actions"></div>`;
+                if (!ici) {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'admin-btn';
+                    b.textContent = 'Rejoindre';
+                    b.addEventListener('click', () => rejoindreLobbyAdmin(l));
+                    row.querySelector('.admin-actions').appendChild(b);
+                }
+                boxLobbies.appendChild(row);
+            });
+        }
+    }
 
     // Administrateurs : visible uniquement par Dev (tous les comptes, quel que soit l'espace)
     const secAdmins = document.getElementById('adminAdminsSection');
