@@ -308,6 +308,9 @@ function appliquerDroits() {
     const adminBtn = document.getElementById('adminPanelBtn');
     if (adminBtn) adminBtn.style.display = peutModerer() ? '' : 'none';
     if (!peutModerer()) fermerAdmin();
+    const trollBtn = document.getElementById('trollBtn');
+    if (trollBtn) trollBtn.style.display = estSuperAdmin() ? '' : 'none';
+    if (!estSuperAdmin()) fermerTroll();
 }
 
 // Un message est supprimable par son auteur, ou par un modérateur (les messages de Dev restent protégés)
@@ -591,6 +594,14 @@ const CROWN_SVG = `<svg class="crown" viewBox="0 0 24 16" aria-hidden="true">
 </svg>`;
 const CROWNED_USERS = ["Dev"];
 
+// Nom affiché : surnom imposé par Dev (champ "surnom") > nom historique > pseudo réel.
+// Le pseudo réel (identifiant de connexion) ne change jamais : seul l'affichage change.
+function nomAffiche(pseudo) {
+    const u = usersMap[pseudo];
+    if (u && u.surnom) return u.surnom;
+    return LEGACY_NAMES[pseudo] || pseudo;
+}
+
 // Couleur d'un utilisateur : choisie > historique > générée à partir du pseudo
 function couleurUser(pseudo) {
     const u = usersMap[pseudo];
@@ -704,6 +715,7 @@ async function ouvrirSession(docId, data) {
     ecouterModerationGlobale();
     ecouterAdmins();
     ecouterNotifications();
+    ecouterEffets();
 }
 
 // ---------- Connexion ----------
@@ -848,7 +860,7 @@ function initUsersPresence() {
         visibles.forEach(user => {
             const div = document.createElement('div');
             div.className = 'user-item';
-            div.innerHTML = `<div class="status-indicator ${estEnLigne(user) ? 'online' : 'offline'}"></div><span class="color-dot-wrap${CROWNED_USERS.includes(user.id) ? ' crowned' : ''}"><span class="color-dot" style="background:${escapeHtml(couleurUser(user.id))}"></span>${CROWNED_USERS.includes(user.id) ? CROWN_SVG : ''}</span><span>${escapeHtml(user.id)}</span>`;
+            div.innerHTML = `<div class="status-indicator ${estEnLigne(user) ? 'online' : 'offline'}"></div><span class="color-dot-wrap${CROWNED_USERS.includes(user.id) ? ' crowned' : ''}"><span class="color-dot" style="background:${escapeHtml(couleurUser(user.id))}"></span>${CROWNED_USERS.includes(user.id) ? CROWN_SVG : ''}</span><span>${escapeHtml(nomAffiche(user.id))}</span>`;
             usersList.appendChild(div);
         });
     }
@@ -862,6 +874,9 @@ function initUsersPresence() {
         dessinerMembres();
         renderMessages(); // une couleur a pu changer
         redessinerAdmin(); // un nouvel inscrit a pu apparaître dans le panneau
+        redessinerTroll();
+        const moiNom = usersMap[currentUsername];
+        document.getElementById('user-display').innerText = "Utilisateur : " + ((moiNom && moiNom.surnom) || currentUsername);
 
         // Kické par Dev depuis le chat général : déconnexion
         const moi = usersMap[currentUsername];
@@ -885,7 +900,7 @@ function renderMessages() {
     cachedMessages.forEach(m => {
         const div = document.createElement('div');
         const colorClass = m.sender === currentUsername ? 'sent' : 'received';
-        const displayName = LEGACY_NAMES[m.sender] || m.sender;
+        const displayName = nomAffiche(m.sender);
         const userColor = couleurUser(m.sender);
         div.style.background = userColor;
         div.style.borderColor = userColor;
@@ -903,6 +918,231 @@ function renderMessages() {
     if (proche) chatBox.scrollTop = chatBox.scrollHeight;
 }
 
+// ---------- Commandes troll (compte Dev uniquement) ----------
+// /nick <pseudo> <nom>   change le nom affiché de quelqu'un (visible par tous)
+// /unnick <pseudo|all>   rend le vrai nom (à une personne ou à tout le monde)
+// /shake /flip /disco /confetti   effets visuels de 3 à 6 s chez tous les connectés
+// /banner <texte>        grosse bannière affichée à tout le monde
+// /trollhelp             rappel des commandes
+const EFFETS = ['shake', 'flip', 'disco', 'confetti'];
+const SURNOM_MAX = 24;
+
+// Retrouve un compte au début de "reste" (insensible à la casse, accepte aussi le nom affiché)
+function trouverCible(reste) {
+    const bas = reste.toLowerCase();
+    let meilleur = null;
+    Object.keys(usersMap).forEach(p => {
+        [p, nomAffiche(p)].forEach(nom => {
+            const n = String(nom).toLowerCase();
+            if ((bas === n || bas.startsWith(n + ' ')) && (!meilleur || n.length > meilleur.len)) meilleur = { pseudo: p, len: n.length };
+        });
+    });
+    return meilleur ? { pseudo: meilleur.pseudo, suite: reste.slice(meilleur.len).trim() } : null;
+}
+
+async function definirSurnom(pseudo, surnom) {
+    const snap = await db.collection("users").where("id", "==", pseudo).get();
+    if (snap.empty) return false;
+    await Promise.all(snap.docs.map(d => d.ref.update({ surnom: surnom || firebase.firestore.FieldValue.delete() })));
+    return true;
+}
+
+async function lancerEffet(type, texte) {
+    await db.collection("workspace").doc("effect").set({
+        type, text: texte || "", by: currentUsername,
+        nonce: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+        at: firebase.firestore.FieldValue.serverTimestamp()
+    });
+}
+
+// Retourne true si la commande a été reconnue et traitée
+async function commandeTroll(txt) {
+    if (!estSuperAdmin()) return false;
+    const [cmdBrute, ...autres] = txt.split(' ');
+    const cmd = cmdBrute.toLowerCase();
+    const reste = autres.join(' ').trim();
+    try {
+        if (cmd === '/nick') {
+            const cible = trouverCible(reste);
+            if (!cible) { afficherNotification("Usage : /nick <pseudo> <nouveau nom>"); return true; }
+            if (cible.pseudo === SUPER_ADMIN) { afficherNotification("Tu ne peux pas te renommer toi-même"); return true; }
+            const nom = cible.suite.replace(/\s+/g, ' ').slice(0, SURNOM_MAX);
+            if (!nom) { afficherNotification("Usage : /nick <pseudo> <nouveau nom>"); return true; }
+            afficherNotification(await definirSurnom(cible.pseudo, nom) ? `${cible.pseudo} s'appelle maintenant « ${nom} »` : "Compte introuvable");
+            return true;
+        }
+        if (cmd === '/unnick') {
+            if (reste.toLowerCase() === 'all') {
+                const cibles = Object.keys(usersMap).filter(p => usersMap[p].surnom);
+                await Promise.all(cibles.map(p => definirSurnom(p, null)));
+                afficherNotification(cibles.length ? "Tous les surnoms ont été retirés" : "Aucun surnom à retirer");
+                return true;
+            }
+            const cible = trouverCible(reste);
+            if (!cible) { afficherNotification("Usage : /unnick <pseudo|all>"); return true; }
+            await definirSurnom(cible.pseudo, null);
+            afficherNotification(`${cible.pseudo} a retrouvé son vrai nom`);
+            return true;
+        }
+        if (EFFETS.includes(cmd.slice(1))) { await lancerEffet(cmd.slice(1)); return true; }
+        if (cmd === '/banner') {
+            if (!reste) { afficherNotification("Usage : /banner <texte>"); return true; }
+            await lancerEffet('banner', reste.slice(0, 120));
+            return true;
+        }
+        if (cmd === '/trollhelp') {
+            afficherNotification("/nick /unnick /shake /flip /disco /confetti /banner /clear");
+            return true;
+        }
+    } catch (e) {
+        console.error("Erreur de commande :", e);
+        afficherNotification("Commande impossible, réessaie");
+        return true;
+    }
+    return false; // commande inconnue : part comme un message normal
+}
+
+// Joue un effet chez tout le monde (toujours de courte durée, s'efface tout seul)
+function jouerEffet(type, texte) {
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (type === 'banner') afficherNotification(texte);
+        return; // accessibilité : pas d'animation agressive
+    }
+    const cible = document.getElementById('app-content');
+    const classe = (c, ms) => { cible.classList.add(c); setTimeout(() => cible.classList.remove(c), ms); };
+    if (type === 'shake') classe('fx-shake', 3000);
+    else if (type === 'flip') classe('fx-flip', 6000);
+    else if (type === 'disco') classe('fx-disco', 6000);
+    else if (type === 'confetti') {
+        for (let i = 0; i < 70; i++) {
+            const c = document.createElement('div');
+            c.className = 'fx-confetti';
+            c.style.left = Math.random() * 100 + 'vw';
+            c.style.background = SWATCHES[i % SWATCHES.length];
+            c.style.animationDuration = (2 + Math.random() * 2) + 's';
+            c.style.animationDelay = (Math.random() * 0.8) + 's';
+            document.body.appendChild(c);
+            setTimeout(() => c.remove(), 5000);
+        }
+    } else if (type === 'banner') {
+        const b = document.createElement('div');
+        b.className = 'fx-banner';
+        b.textContent = texte;
+        document.body.appendChild(b);
+        setTimeout(() => b.remove(), 5000);
+    }
+}
+
+let effetNonceVu = null;
+let effetPremiereCharge = true;
+function ecouterEffets() {
+    db.collection("workspace").doc("effect").onSnapshot(d => {
+        const x = d.exists ? d.data({ serverTimestamps: 'estimate' }) : null;
+        const nonce = x ? x.nonce : null;
+        if (effetPremiereCharge) { effetPremiereCharge = false; effetNonceVu = nonce; return; } // ancien effet : on ne le rejoue pas
+        if (!x || nonce === effetNonceVu) return;
+        effetNonceVu = nonce;
+        if (!EFFETS.includes(x.type) && x.type !== 'banner') return;
+        if (Date.now() - tsMillis(x.at) > 15000) return; // trop vieux
+        jouerEffet(x.type, String(x.text || '').slice(0, 120));
+    }, e => console.error("Erreur d'écoute des effets:", e));
+}
+
+// ---------- Panneau troll (bouton, compte Dev uniquement) ----------
+let trollOuvert = false;
+let trollSignature = '';
+const trollSaisies = {};   // texte en cours de frappe par pseudo (conservé si la liste se redessine)
+
+function ouvrirTroll() {
+    if (!estSuperAdmin()) return;
+    trollOuvert = true;
+    trollSignature = '';
+    document.getElementById('trollModal').style.display = 'flex';
+    redessinerTroll();
+}
+function fermerTroll() {
+    trollOuvert = false;
+    const m = document.getElementById('trollModal');
+    if (m) m.style.display = 'none';
+}
+
+async function appliquerSurnom(pseudo, surnom) {
+    if (!estSuperAdmin() || pseudo === SUPER_ADMIN) return;
+    const nom = surnom.replace(/\s+/g, ' ').trim().slice(0, SURNOM_MAX);
+    try {
+        if (nom) {
+            const ok = await definirSurnom(pseudo, nom);
+            afficherNotification(ok ? `${pseudo} s'appelle maintenant « ${nom} »` : "Compte introuvable");
+        } else {
+            await definirSurnom(pseudo, null);
+            afficherNotification(`${pseudo} a retrouvé son vrai nom`);
+        }
+        delete trollSaisies[pseudo];
+    } catch (e) {
+        console.error("Erreur de surnom :", e);
+        afficherNotification("Action impossible, réessaie");
+    }
+}
+
+function redessinerTroll() {
+    if (!trollOuvert || !estSuperAdmin()) return;
+    const comptes = Object.keys(usersMap).filter(p => p !== SUPER_ADMIN).sort((a, b) => a.localeCompare(b));
+    // La liste ne se redessine que si les comptes ou leurs surnoms changent (pas à chaque signe de vie)
+    const signature = comptes.map(p => p + '=' + (usersMap[p].surnom || '')).join('|');
+    if (signature === trollSignature) return;
+    trollSignature = signature;
+
+    const box = document.getElementById('trollNicks');
+    box.querySelectorAll('.troll-input').forEach(i => { trollSaisies[i.dataset.pseudo] = i.value; });
+    box.innerHTML = "";
+    if (!comptes.length) { box.innerHTML = '<p class="admin-empty">Aucun autre compte pour le moment.</p>'; return; }
+    comptes.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'admin-row troll-nick-row';
+        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span></div><div class="troll-line"><input type="text" class="troll-input" maxlength="${SURNOM_MAX}" autocomplete="off"><button type="button" class="admin-btn" data-act="set">Appliquer</button><button type="button" class="admin-btn danger" data-act="reset">Reset</button></div>`;
+        const input = row.querySelector('.troll-input');
+        input.dataset.pseudo = p;
+        input.placeholder = usersMap[p].surnom ? usersMap[p].surnom : "Nouveau nom...";
+        input.value = trollSaisies[p] || "";
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); appliquerSurnom(p, input.value); } });
+        row.querySelector('[data-act="set"]').addEventListener('click', () => appliquerSurnom(p, input.value));
+        row.querySelector('[data-act="reset"]').addEventListener('click', () => { input.value = ""; appliquerSurnom(p, ""); });
+        box.appendChild(row);
+    });
+}
+
+(function initTroll() {
+    const modal = document.getElementById('trollModal');
+    document.getElementById('trollBtn').addEventListener('click', ouvrirTroll);
+    document.getElementById('trollCloseBtn').addEventListener('click', fermerTroll);
+    modal.addEventListener('click', (e) => { if (e.target === modal) fermerTroll(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerTroll(); });
+
+    modal.querySelectorAll('[data-fx]').forEach(b => b.addEventListener('click', async () => {
+        if (!estSuperAdmin()) return;
+        try { await lancerEffet(b.dataset.fx); } catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
+    }));
+
+    const banInput = document.getElementById('trollBannerInput');
+    const envoyerBanniere = async () => {
+        const t = banInput.value.trim();
+        if (!estSuperAdmin() || !t) return;
+        try { await lancerEffet('banner', t.slice(0, 120)); banInput.value = ""; }
+        catch (e) { console.error(e); afficherNotification("Bannière impossible, réessaie"); }
+    };
+    document.getElementById('trollBannerBtn').addEventListener('click', envoyerBanniere);
+    banInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); envoyerBanniere(); } });
+
+    document.getElementById('trollResetAllBtn').addEventListener('click', async () => {
+        if (!estSuperAdmin()) return;
+        const cibles = Object.keys(usersMap).filter(p => usersMap[p].surnom);
+        if (!cibles.length) { afficherNotification("Aucun surnom à retirer"); return; }
+        if (!(await confirmer({ titre: "Réinitialiser les surnoms", message: `${cibles.length} surnom${cibles.length > 1 ? 's' : ''} seront retirés pour tout le monde.`, bouton: "Réinitialiser", danger: true }))) return;
+        try { await Promise.all(cibles.map(p => definirSurnom(p, null))); afficherNotification("Tous les surnoms ont été retirés"); }
+        catch (e) { console.error(e); afficherNotification("Action impossible, réessaie"); }
+    });
+})();
+
 // Initialisation de la section Chat
 function initChat() {
     const chatBox = document.getElementById('chatBox');
@@ -916,10 +1156,16 @@ function initChat() {
 
         if (estMuet()) { afficherNotification(banniGeneral() ? "Tu es banni du chat général" : "Tu as été rendu muet ici"); return; }
 
-        // Commande /clear modifiée pour tout nettoyer (Chat + Code)
+        // Commandes troll : réservées au compte Dev (pour les autres, le texte part comme un message normal)
+        if (estSuperAdmin() && txt.startsWith('/') && await commandeTroll(txt)) {
+            userInput.value = "";
+            return;
+        }
+
+        // Commande /clear : tout nettoyer (Chat + Code) — réservée aux admins
         if (txt.toLowerCase() === '/clear') {
-            if (scope.id && !peutModerer()) {
-                afficherNotification("Seul le créateur du lobby peut utiliser /clear");
+            if (!estAdmin()) {
+                afficherNotification("La commande /clear est réservée aux administrateurs");
                 userInput.value = "";
                 return;
             }
@@ -1448,7 +1694,7 @@ function redessinerAdmin() {
         const banni = !scope.id && listeModeration('banned').includes(p);
         const row = document.createElement('div');
         row.className = 'admin-row';
-        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span>${scope.id && p === lobbyData.owner ? '<em class="admin-tag">créateur</em>' : ''}${banni ? '<em class="admin-tag">banni</em>' : ''}${muet ? '<em class="admin-tag">muet</em>' : ''}${bloque ? '<em class="admin-tag">code bloqué</em>' : ''}</div><div class="admin-actions"></div>`;
+        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(nomAffiche(p))}</span>${nomAffiche(p) !== p ? `<em class="admin-tag">pseudo : ${escapeHtml(p)}</em>` : ''}${scope.id && p === lobbyData.owner ? '<em class="admin-tag">créateur</em>' : ''}${banni ? '<em class="admin-tag">banni</em>' : ''}${muet ? '<em class="admin-tag">muet</em>' : ''}${bloque ? '<em class="admin-tag">code bloqué</em>' : ''}</div><div class="admin-actions"></div>`;
         const actions = row.querySelector('.admin-actions');
         actions.appendChild(creerBtn(muet ? 'unmute' : 'mute', muet ? 'Démuter' : 'Muet', p));
         actions.appendChild(creerBtn(bloque ? 'allowcode' : 'nocode', bloque ? 'Autoriser le code' : 'Bloquer le code', p));
@@ -1499,7 +1745,7 @@ function redessinerAdmin() {
                 const adm = estAdminPseudo(p);
                 const row = document.createElement('div');
                 row.className = 'admin-row';
-                row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span>${adm ? '<em class="admin-tag">admin</em>' : ''}</div><div class="admin-actions"></div>`;
+                row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(nomAffiche(p))}</span>${nomAffiche(p) !== p ? `<em class="admin-tag">pseudo : ${escapeHtml(p)}</em>` : ''}${adm ? '<em class="admin-tag">admin</em>' : ''}</div><div class="admin-actions"></div>`;
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.className = 'admin-btn' + (adm ? ' danger' : '');
@@ -1599,7 +1845,7 @@ function redessinerNotifs() {
         const date = d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' }) + ' · ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
         const item = document.createElement('div');
         item.className = 'notif-item' + (n.t > notifVuAffiche && n.author !== currentUsername ? ' new' : '');
-        item.innerHTML = `<div class="notif-meta"><span class="admin-tag">${escapeHtml(LEGACY_NAMES[n.author] || n.author || 'Admin')}</span><span class="notif-date">${escapeHtml(date)}</span>${estAdmin() ? `<button type="button" class="notif-del" title="Supprimer cette notification" aria-label="Supprimer cette notification">${ICONE_POUBELLE}</button>` : ''}</div><div class="notif-text">${escapeHtml(n.text)}</div>`;
+        item.innerHTML = `<div class="notif-meta"><span class="admin-tag">${escapeHtml(nomAffiche(n.author) || 'Admin')}</span><span class="notif-date">${escapeHtml(date)}</span>${estAdmin() ? `<button type="button" class="notif-del" title="Supprimer cette notification" aria-label="Supprimer cette notification">${ICONE_POUBELLE}</button>` : ''}</div><div class="notif-text">${escapeHtml(n.text)}</div>`;
         const del = item.querySelector('.notif-del');
         if (del) del.addEventListener('click', () => supprimerNotif(n));
         liste.appendChild(item);

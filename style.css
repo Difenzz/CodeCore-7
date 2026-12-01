@@ -763,3 +763,35 @@ html.cc-on.cc-text, html.cc-on.cc-text * { cursor: text !important; }
 }
 html.cc-on .cc-dot { opacity: 1; }
 html.cc-on.cc-text .cc-dot { opacity: 0; }
+
+/* ---------- Effets troll (déclenchés par Dev) ---------- */
+@keyframes fx-shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-10px,6px) rotate(-1deg); } 40% { transform: translate(9px,-8px) rotate(1deg); } 60% { transform: translate(-8px,-6px); } 80% { transform: translate(8px,8px) rotate(-1deg); } }
+@keyframes fx-disco { from { filter: hue-rotate(0deg) saturate(2); } to { filter: hue-rotate(360deg) saturate(2); } }
+@keyframes fx-fall { from { transform: translateY(-5vh) rotate(0deg); opacity: 1; } to { transform: translateY(105vh) rotate(720deg); opacity: 0.9; } }
+@keyframes fx-pop { 0% { transform: translate(-50%,-50%) scale(0.4); opacity: 0; } 15%,85% { transform: translate(-50%,-50%) scale(1); opacity: 1; } 100% { transform: translate(-50%,-50%) scale(0.9); opacity: 0; } }
+.fx-shake { animation: fx-shake 0.4s linear 7; }
+.fx-flip { transform: rotate(180deg); transition: transform 0.6s ease; }
+.fx-disco { animation: fx-disco 1.2s linear infinite; }
+.fx-confetti { position: fixed; top: 0; width: 9px; height: 14px; z-index: 10001; pointer-events: none; animation: fx-fall linear forwards; }
+.fx-banner { position: fixed; top: 50%; left: 50%; z-index: 10002; max-width: 90vw; padding: 22px 34px; background: #fafafa; color: #000; border-radius: 6px; font: 700 clamp(1.2rem, 4vw, 2.2rem) var(--font-mono, monospace); text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.7); pointer-events: none; animation: fx-pop 5s ease forwards; word-break: break-word; }
+
+/* ---------- Panneau troll ---------- */
+.troll-effects { margin-top: 4px; }
+.troll-line { display: flex; gap: 8px; align-items: center; }
+.troll-input {
+    flex: 1; min-width: 0;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 7px 10px;
+    color: var(--fg);
+    font-family: var(--font-ui);
+    font-size: 0.85rem;
+    outline: none;
+    transition: border-color 0.15s;
+}
+.troll-input::placeholder { color: var(--dim); }
+.troll-input:focus { border-color: var(--fg); }
+.troll-nick-row { flex-wrap: nowrap; }
+.troll-nick-row .troll-line { flex: 1; min-width: 0; }
+.troll-nick-row .admin-user { width: 130px; flex-shrink: 0; flex-wrap: nowrap; overflow: hidden; }
