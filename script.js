@@ -435,7 +435,7 @@ function telechargerPDF(contenu, auteurRaw, dateLabel, nomVersion, lang) {
 }
 
 // ---------- Utilitaires ----------
-const LEGACY_NAMES = { Ghost: "Lorenzo", Chicky7: "Sabry", Dev: "Enzo" };
+const LEGACY_NAMES = { Ghost: "Ghost", Chicky7: "Chicky", Dev: "Difzi" };
 const DEFAULT_COLOR = "#3b82f6";
 // Couleurs historiques des comptes créés avant l'ajout du choix de couleur
 const LEGACY_COLORS = { Ghost: "#3f3f46", Chicky7: "#854d0e", Dev: "#5b21b6" };
@@ -897,10 +897,7 @@ function initCollaborativeEditor() {
             const dateStr = d.toLocaleDateString('fr-FR');
             const heureStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
             
-            let displayAuteur = data.lastBy;
-            if (data.lastBy === "Ghost") displayAuteur = "Lorenzo";
-            else if (data.lastBy === "Chicky7") displayAuteur = "Sabry";
-            else if (data.lastBy === "Dev") displayAuteur = "Enzo";
+            const displayAuteur = LEGACY_NAMES[data.lastBy] || data.lastBy;
 
             const item = document.createElement('div');
             item.className = "history-item";
