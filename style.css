@@ -795,3 +795,30 @@ html.cc-on.cc-text .cc-dot { opacity: 0; }
 .troll-nick-row { flex-wrap: nowrap; }
 .troll-nick-row .troll-line { flex: 1; min-width: 0; }
 .troll-nick-row .admin-user { width: 130px; flex-shrink: 0; flex-wrap: nowrap; overflow: hidden; }
+
+/* ---------- Effets troll : nouveaux ---------- */
+@keyframes fx-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes fx-glitch {
+    0%,100% { transform: none; filter: none; }
+    10% { transform: translate(-6px, 2px) skewX(6deg); filter: hue-rotate(90deg) saturate(3); }
+    25% { transform: translate(7px, -3px) skewX(-8deg); filter: invert(1); }
+    40% { transform: translate(-4px, 5px); filter: hue-rotate(200deg); }
+    55% { transform: translate(5px, 1px) skewY(3deg); filter: saturate(4) contrast(1.4); }
+    70% { transform: translate(-8px, -2px) skewX(5deg); filter: hue-rotate(300deg) invert(0.5); }
+    85% { transform: translate(3px, 4px); filter: none; }
+}
+.fx-mirror { transform: scaleX(-1); transition: transform 0.5s ease; }
+.fx-blur { filter: blur(5px); transition: filter 0.5s ease; }
+.fx-invert { filter: invert(1) hue-rotate(180deg); transition: filter 0.4s ease; }
+.fx-spin { animation: fx-spin 2.1s ease-in-out 2; }
+.fx-glitch { animation: fx-glitch 0.5s steps(2, end) 8; }
+.fx-comic, .fx-comic * { font-family: "Comic Sans MS", "Comic Sans", "Chalkboard SE", cursive !important; }
+.fx-emoji { background: none; width: auto; height: auto; line-height: 1; }
+.fx-matrix { position: fixed; inset: 0; z-index: 10001; pointer-events: none; transition: opacity 0.8s ease; background: rgba(0,0,0,0.0); }
+.fx-bsod { position: fixed; inset: 0; z-index: 10003; background: #0078d7; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-family: "Segoe UI", system-ui, sans-serif; }
+.fx-bsod-in { max-width: 640px; padding: 24px; }
+.fx-bsod-face { font-size: clamp(4rem, 14vw, 8rem); line-height: 1; margin-bottom: 18px; }
+.fx-bsod p { margin: 10px 0; font-size: clamp(1rem, 2.6vw, 1.5rem); }
+.fx-bsod .fx-bsod-small { font-size: 0.8rem; opacity: 0.85; }
+.fx-hack { position: fixed; inset: 0; z-index: 10003; background: #000; color: #22c55e; padding: 28px; font: 0.95rem/1.7 "JetBrains Mono", Consolas, monospace; cursor: pointer; overflow: hidden; }
+.troll-select { width: 100%; flex: none; }

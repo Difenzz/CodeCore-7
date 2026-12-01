@@ -187,12 +187,31 @@
             <h2 id="trollTitle">Troll</h2>
             <button id="trollCloseBtn" class="admin-btn" type="button">Fermer</button>
         </div>
-        <h4 class="admin-section">Effets (chez tout le monde)</h4>
+        <h4 class="admin-section">Cible</h4>
+        <select id="trollTarget" class="troll-input troll-select" aria-label="Cible des effets"><option value="">Tout le monde</option></select>
+        <h4 class="admin-section">Effets d'écran</h4>
         <div class="admin-actions troll-effects">
             <button class="admin-btn" type="button" data-fx="shake">Secouer</button>
             <button class="admin-btn" type="button" data-fx="flip">Retourner</button>
+            <button class="admin-btn" type="button" data-fx="mirror">Miroir</button>
+            <button class="admin-btn" type="button" data-fx="spin">Tourner</button>
+            <button class="admin-btn" type="button" data-fx="blur">Flou</button>
+            <button class="admin-btn" type="button" data-fx="invert">Inverser</button>
+            <button class="admin-btn" type="button" data-fx="glitch">Glitch</button>
             <button class="admin-btn" type="button" data-fx="disco">Disco</button>
+            <button class="admin-btn" type="button" data-fx="comic">Comic Sans</button>
+        </div>
+        <h4 class="admin-section">Ambiances</h4>
+        <div class="admin-actions troll-effects">
             <button class="admin-btn" type="button" data-fx="confetti">Confettis</button>
+            <button class="admin-btn" type="button" data-fx="matrix">Matrix</button>
+            <button class="admin-btn" type="button" data-fx="bsod">Faux plantage</button>
+            <button class="admin-btn" type="button" data-fx="hack">Faux hack</button>
+        </div>
+        <h4 class="admin-section">Pluie d'emojis</h4>
+        <div class="troll-line">
+            <input type="text" id="trollEmojiInput" class="troll-input" maxlength="8" placeholder="🍕 (un emoji au choix)" autocomplete="off">
+            <button id="trollEmojiBtn" class="admin-btn" type="button">Lancer</button>
         </div>
         <h4 class="admin-section">Bannière</h4>
         <div class="troll-line">

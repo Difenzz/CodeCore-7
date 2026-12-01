@@ -924,7 +924,16 @@ function renderMessages() {
 // /shake /flip /disco /confetti   effets visuels de 3 à 6 s chez tous les connectés
 // /banner <texte>        grosse bannière affichée à tout le monde
 // /trollhelp             rappel des commandes
-const EFFETS = ['shake', 'flip', 'disco', 'confetti'];
+// Effets simples = une classe CSS posée sur l'app pendant N ms
+const EFFETS_CLASSE = {
+    shake: ['fx-shake', 3000], flip: ['fx-flip', 6000], disco: ['fx-disco', 6000],
+    mirror: ['fx-mirror', 6000], blur: ['fx-blur', 5000], invert: ['fx-invert', 5000],
+    spin: ['fx-spin', 4200], comic: ['fx-comic', 8000], glitch: ['fx-glitch', 4000]
+};
+// Effets sans texte (utilisables en commande ou depuis le bouton)
+const EFFETS = Object.keys(EFFETS_CLASSE).concat(['confetti', 'matrix', 'bsod', 'hack']);
+// Tout ce que l'écouteur accepte de jouer
+const TOUS_EFFETS = EFFETS.concat(['emoji', 'banner']);
 const SURNOM_MAX = 24;
 
 // Retrouve un compte au début de "reste" (insensible à la casse, accepte aussi le nom affiché)
@@ -947,9 +956,10 @@ async function definirSurnom(pseudo, surnom) {
     return true;
 }
 
-async function lancerEffet(type, texte) {
+// cible : pseudo d'une seule personne, ou vide pour tout le monde
+async function lancerEffet(type, texte, cible) {
     await db.collection("workspace").doc("effect").set({
-        type, text: texte || "", by: currentUsername,
+        type, text: texte || "", target: cible || "", by: currentUsername,
         nonce: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
         at: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -984,14 +994,27 @@ async function commandeTroll(txt) {
             afficherNotification(`${cible.pseudo} a retrouvé son vrai nom`);
             return true;
         }
-        if (EFFETS.includes(cmd.slice(1))) { await lancerEffet(cmd.slice(1)); return true; }
+        if (EFFETS.includes(cmd.slice(1))) {
+            // /effet            -> tout le monde
+            // /effet <pseudo>   -> une seule personne
+            let cible = '';
+            if (reste) {
+                const t = trouverCible(reste);
+                if (!t || t.suite) { afficherNotification(`Usage : ${cmd} [pseudo]`); return true; }
+                cible = t.pseudo;
+            }
+            await lancerEffet(cmd.slice(1), '', cible);
+            if (cible) afficherNotification(`Effet envoyé à ${cible}`);
+            return true;
+        }
+        if (cmd === '/emoji') { await lancerEffet('emoji', reste || '🍕'); return true; }
         if (cmd === '/banner') {
             if (!reste) { afficherNotification("Usage : /banner <texte>"); return true; }
             await lancerEffet('banner', reste.slice(0, 120));
             return true;
         }
         if (cmd === '/trollhelp') {
-            afficherNotification("/nick /unnick /shake /flip /disco /confetti /banner /clear");
+            ouvrirTroll();
             return true;
         }
     } catch (e) {
@@ -1002,23 +1025,30 @@ async function commandeTroll(txt) {
     return false; // commande inconnue : part comme un message normal
 }
 
-// Joue un effet chez tout le monde (toujours de courte durée, s'efface tout seul)
+// Joue un effet (toujours de courte durée, s'efface tout seul)
 function jouerEffet(type, texte) {
     if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) {
         if (type === 'banner') afficherNotification(texte);
         return; // accessibilité : pas d'animation agressive
     }
-    const cible = document.getElementById('app-content');
-    const classe = (c, ms) => { cible.classList.add(c); setTimeout(() => cible.classList.remove(c), ms); };
-    if (type === 'shake') classe('fx-shake', 3000);
-    else if (type === 'flip') classe('fx-flip', 6000);
-    else if (type === 'disco') classe('fx-disco', 6000);
-    else if (type === 'confetti') {
-        for (let i = 0; i < 70; i++) {
+    const appEl = document.getElementById('app-content');
+    if (EFFETS_CLASSE[type]) {
+        const [classe, ms] = EFFETS_CLASSE[type];
+        appEl.classList.add(classe);
+        setTimeout(() => appEl.classList.remove(classe), ms);
+        return;
+    }
+    // Fermeture au clic pour les écrans « plein écran » (au cas où quelqu'un panique)
+    const retirerApres = (el, ms) => { const t = setTimeout(() => el.remove(), ms); el.addEventListener('click', () => { clearTimeout(t); el.remove(); }); };
+
+    if (type === 'confetti' || type === 'emoji') {
+        const car = Array.from(texte || '').slice(0, 4).join('') || '🍕';
+        for (let i = 0; i < (type === 'emoji' ? 40 : 70); i++) {
             const c = document.createElement('div');
-            c.className = 'fx-confetti';
+            c.className = type === 'emoji' ? 'fx-confetti fx-emoji' : 'fx-confetti';
+            if (type === 'emoji') { c.textContent = car; c.style.fontSize = (22 + Math.random() * 26) + 'px'; }
+            else c.style.background = SWATCHES[i % SWATCHES.length];
             c.style.left = Math.random() * 100 + 'vw';
-            c.style.background = SWATCHES[i % SWATCHES.length];
             c.style.animationDuration = (2 + Math.random() * 2) + 's';
             c.style.animationDelay = (Math.random() * 0.8) + 's';
             document.body.appendChild(c);
@@ -1030,6 +1060,41 @@ function jouerEffet(type, texte) {
         b.textContent = texte;
         document.body.appendChild(b);
         setTimeout(() => b.remove(), 5000);
+    } else if (type === 'matrix') {
+        const cv = document.createElement('canvas');
+        cv.className = 'fx-matrix';
+        cv.width = window.innerWidth; cv.height = window.innerHeight;
+        document.body.appendChild(cv);
+        const ctx = cv.getContext('2d');
+        const taille = 16, car = '01アイウエオカキクケコサシスセソ';
+        const gouttes = Array.from({ length: Math.ceil(cv.width / taille) }, () => Math.random() * -40);
+        const t = setInterval(() => {
+            ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, 0, cv.width, cv.height);
+            ctx.fillStyle = '#22c55e'; ctx.font = taille + 'px monospace';
+            gouttes.forEach((y, i) => {
+                ctx.fillText(car[Math.floor(Math.random() * car.length)], i * taille, y * taille);
+                gouttes[i] = (y * taille > cv.height && Math.random() > 0.975) ? 0 : y + 1;
+            });
+        }, 50);
+        setTimeout(() => { cv.style.opacity = '0'; }, 5000);
+        setTimeout(() => { clearInterval(t); cv.remove(); }, 5800);
+    } else if (type === 'bsod') {
+        const d = document.createElement('div');
+        d.className = 'fx-bsod';
+        d.innerHTML = '<div class="fx-bsod-in"><div class="fx-bsod-face">:(</div><p>Ton écran a rencontré un problème et doit redémarrer.</p><p class="fx-bsod-pct">0% terminé</p><p class="fx-bsod-small">Code d\'arrêt : DEV_A_TROLLE_TOUT_LE_MONDE<br>(clique pour fermer)</p></div>';
+        document.body.appendChild(d);
+        const pct = d.querySelector('.fx-bsod-pct');
+        let n = 0;
+        const t = setInterval(() => { n = Math.min(100, n + 4 + Math.floor(Math.random() * 6)); pct.textContent = n + '% terminé'; if (n >= 100) clearInterval(t); }, 200);
+        retirerApres(d, 5500);
+    } else if (type === 'hack') {
+        const d = document.createElement('div');
+        d.className = 'fx-hack';
+        document.body.appendChild(d);
+        const lignes = ['> connexion au serveur...', '> contournement du pare-feu... OK', '> injection du payload... OK', '> lecture des mots de passe... 100%', '> téléchargement de tes souvenirs...', '> chiffrement du chat...', '> ACCÈS ROOT OBTENU', '> (c\'est une blague, clique pour fermer)'];
+        let i = 0;
+        const t = setInterval(() => { if (i >= lignes.length) { clearInterval(t); return; } const p = document.createElement('div'); p.textContent = lignes[i++]; d.appendChild(p); }, 550);
+        retirerApres(d, 5500);
     }
 }
 
@@ -1042,7 +1107,8 @@ function ecouterEffets() {
         if (effetPremiereCharge) { effetPremiereCharge = false; effetNonceVu = nonce; return; } // ancien effet : on ne le rejoue pas
         if (!x || nonce === effetNonceVu) return;
         effetNonceVu = nonce;
-        if (!EFFETS.includes(x.type) && x.type !== 'banner') return;
+        if (!TOUS_EFFETS.includes(x.type)) return;
+        if (x.target && x.target !== currentUsername) return; // effet ciblé sur quelqu'un d'autre
         if (Date.now() - tsMillis(x.at) > 15000) return; // trop vieux
         jouerEffet(x.type, String(x.text || '').slice(0, 120));
     }, e => console.error("Erreur d'écoute des effets:", e));
@@ -1092,6 +1158,16 @@ function redessinerTroll() {
     if (signature === trollSignature) return;
     trollSignature = signature;
 
+    // Sélecteur de cible (une personne ou tout le monde) : on garde le choix en cours
+    const sel = document.getElementById('trollTarget');
+    const choix = sel.value;
+    sel.innerHTML = "";
+    const ajouterOption = (val, label) => { const o = document.createElement('option'); o.value = val; o.textContent = label; sel.appendChild(o); };
+    ajouterOption("", "Tout le monde");
+    ajouterOption(SUPER_ADMIN, "Moi (pour tester)");
+    comptes.forEach(p => ajouterOption(p, nomAffiche(p) !== p ? `${p} (${nomAffiche(p)})` : p));
+    sel.value = [...sel.options].some(o => o.value === choix) ? choix : "";
+
     const box = document.getElementById('trollNicks');
     box.querySelectorAll('.troll-input').forEach(i => { trollSaisies[i.dataset.pseudo] = i.value; });
     box.innerHTML = "";
@@ -1111,8 +1187,19 @@ function redessinerTroll() {
     });
 }
 
+function cibleTroll() { const sel = document.getElementById('trollTarget'); return sel ? sel.value : ''; }
+function notifierCible() { const c = cibleTroll(); if (c) afficherNotification(`Effet envoyé à ${c}`); }
+
 (function initTroll() {
     const modal = document.getElementById('trollModal');
+    const emojiInput = document.getElementById('trollEmojiInput');
+    const envoyerEmoji = async () => {
+        if (!estSuperAdmin()) return;
+        try { await lancerEffet('emoji', emojiInput.value.trim() || '🍕', cibleTroll()); notifierCible(); }
+        catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
+    };
+    document.getElementById('trollEmojiBtn').addEventListener('click', envoyerEmoji);
+    emojiInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); envoyerEmoji(); } });
     document.getElementById('trollBtn').addEventListener('click', ouvrirTroll);
     document.getElementById('trollCloseBtn').addEventListener('click', fermerTroll);
     modal.addEventListener('click', (e) => { if (e.target === modal) fermerTroll(); });
@@ -1120,14 +1207,14 @@ function redessinerTroll() {
 
     modal.querySelectorAll('[data-fx]').forEach(b => b.addEventListener('click', async () => {
         if (!estSuperAdmin()) return;
-        try { await lancerEffet(b.dataset.fx); } catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
+        try { await lancerEffet(b.dataset.fx, '', cibleTroll()); notifierCible(); } catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
     }));
 
     const banInput = document.getElementById('trollBannerInput');
     const envoyerBanniere = async () => {
         const t = banInput.value.trim();
         if (!estSuperAdmin() || !t) return;
-        try { await lancerEffet('banner', t.slice(0, 120)); banInput.value = ""; }
+        try { await lancerEffet('banner', t.slice(0, 120), cibleTroll()); notifierCible(); banInput.value = ""; }
         catch (e) { console.error(e); afficherNotification("Bannière impossible, réessaie"); }
     };
     document.getElementById('trollBannerBtn').addEventListener('click', envoyerBanniere);
