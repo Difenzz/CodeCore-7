@@ -745,3 +745,21 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 50%; }
     .file-actions { justify-content: center; }
     .input-save-name { width: 100%; }
 }
+
+/* ---------- Curseur personnalisé ---------- */
+html.cc-on, html.cc-on * { cursor: none !important; }
+html.cc-on.cc-text, html.cc-on.cc-text * { cursor: text !important; }
+.cc-dot {
+    position: fixed; left: 0; top: 0;
+    width: 8px; height: 8px; margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    background: #fff;
+    pointer-events: none;
+    z-index: 2147483647;
+    mix-blend-mode: difference; /* reste visible sur fond sombre comme sur les bulles colorées */
+    opacity: 0;
+    transition: opacity 0.2s;
+    will-change: transform;
+}
+html.cc-on .cc-dot { opacity: 1; }
+html.cc-on.cc-text .cc-dot { opacity: 0; }

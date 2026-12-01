@@ -1,3 +1,131 @@
+// ---------- Curseur personnalisé (petit point) ----------
+// Uniquement sur les appareils avec une vraie souris ; le curseur texte natif reste sur les champs de saisie.
+(function curseurPerso() {
+    if (!window.matchMedia || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    const racine = document.documentElement;
+    const point = document.createElement('div');
+    point.className = 'cc-dot';
+    document.body.appendChild(point);
+
+    const TEXTE = 'input:not([type]), input[type="text"], input[type="password"], input[type="search"], input[type="email"], textarea';
+    let actif = false;
+
+    document.addEventListener('mousemove', (e) => {
+        if (!actif) { actif = true; racine.classList.add('cc-on'); }
+        point.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+        const cible = e.target instanceof Element ? e.target : null;
+        racine.classList.toggle('cc-text', !!(cible && cible.closest(TEXTE)));
+    }, { passive: true });
+
+    // La souris quitte la fenêtre : on masque le curseur personnalisé
+    racine.addEventListener('mouseleave', () => racine.classList.remove('cc-on'));
+    racine.addEventListener('mouseenter', () => { if (actif) racine.classList.add('cc-on'); });
+})();
+
+// ---------- Favicon animée (onglet du navigateur) ----------
+// Les navigateurs n'animent pas (tous) les favicons SVG : on redessine donc le logo image par image
+// dans un canvas, avec exactement la même chronologie (cycle de 5 s) que logo-animated.svg.
+(function faviconAnimee() {
+    const DUREE = 5000;
+    const BEZ = { draw: [.65, 0, .35, 1], io: [.42, 0, .58, 1], pop: [.34, 1.56, .64, 1], out: [0, 0, .58, 1], lin: null };
+
+    function bezier(c, x) {
+        if (!c) return x;
+        const [x1, y1, x2, y2] = c;
+        const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+        const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+        const sx = t => ((ax * t + bx) * t + cx) * t;
+        const sy = t => ((ay * t + by) * t + cy) * t;
+        let lo = 0, hi = 1, t = x;
+        for (let i = 0; i < 24; i++) {
+            const v = sx(t);
+            if (Math.abs(v - x) < 1e-5) break;
+            if (v < x) lo = t; else hi = t;
+            t = (lo + hi) / 2;
+        }
+        return sy(t);
+    }
+
+    // stops : [pourcentage, easing vers le stop suivant, ...valeurs]
+    function kf(p, stops) {
+        let i = 0;
+        while (i < stops.length - 2 && p > stops[i + 1][0]) i++;
+        const a = stops[i], b = stops[i + 1];
+        const k = b[0] === a[0] ? 1 : Math.min(1, Math.max(0, (p - a[0]) / (b[0] - a[0])));
+        const e = bezier(BEZ[a[1]], k);
+        return a.slice(2).map((v, j) => v + (b[2 + j] - v) * e);
+    }
+
+    const FRAME   = [[0, 'lin', 100], [1, 'draw', 100], [19, 'lin', 0], [88, 'draw', 0], [100, 'lin', -100]];
+    const BRACKET = [[0, 'lin', 100], [14, 'draw', 100], [28, 'lin', 0], [88, 'draw', 0], [100, 'lin', -100]];
+    const CORE    = [[0, 'lin', 0], [25, 'pop', 0], [35, 'io', 1], [50, 'io', 1.2], [65, 'io', 1], [80, 'io', 1.2], [88, 'lin', 1], [96, 'lin', 0], [100, 'lin', 0]];
+    const RIPPLE  = [[0, 'lin', 1, 0], [41.9, 'lin', 1, 0], [42, 'out', 1, .7], [62, 'lin', 2.8, 0], [63, 'lin', 1, 0],
+                     [65.9, 'lin', 1, 0], [66, 'out', 1, .7], [86, 'lin', 2.8, 0], [87, 'lin', 1, 0], [100, 'lin', 1, 0]];
+
+    const P_FOND = new Path2D('M15 1 H49 A14 14 0 0 1 63 15 V49 A14 14 0 0 1 49 63 H15 A14 14 0 0 1 1 49 V15 A14 14 0 0 1 15 1 Z');
+    const P_CADRE = new Path2D('M15 2.5 H49 A12.5 12.5 0 0 1 61.5 15 V49 A12.5 12.5 0 0 1 49 61.5 H15 A12.5 12.5 0 0 1 2.5 49 V15 A12.5 12.5 0 0 1 15 2.5 Z');
+    const L_CADRE = 4 * 34 + 2 * Math.PI * 12.5;
+    const P_CROCHET = new Path2D('M43 18 H21 V46 H43');
+    const L_CROCHET = 72;
+
+    // Trace un tracé « qui se dessine » : off = stroke-dashoffset de la version SVG (pathLength = 100)
+    function trait(ctx, path, L, off) {
+        const debut = off >= 0 ? 0 : L * (-off) / 100;
+        const len = off >= 0 ? L * (100 - off) / 100 : L - debut;
+        if (len <= 0.05) return;
+        ctx.setLineDash([len, L * 3]);
+        ctx.lineDashOffset = -debut;
+        ctx.stroke(path);
+        ctx.setLineDash([]);
+    }
+
+    function dessiner(ctx, p) {
+        ctx.clearRect(0, 0, 64, 64);
+        ctx.fillStyle = '#000';
+        ctx.fill(P_FOND);
+        ctx.strokeStyle = '#fff';
+        ctx.lineJoin = 'miter';
+
+        ctx.lineWidth = 2; ctx.lineCap = 'butt';
+        trait(ctx, P_CADRE, L_CADRE, kf(p, FRAME)[0]);
+
+        ctx.lineWidth = 6; ctx.lineCap = 'square';
+        trait(ctx, P_CROCHET, L_CROCHET, kf(p, BRACKET)[0]);
+
+        const [rs, ro] = kf(p, RIPPLE);
+        if (ro > 0.01) {
+            ctx.globalAlpha = ro;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(37, 32, 5.5 * rs, 0, Math.PI * 2); ctx.stroke();
+            ctx.globalAlpha = 1;
+        }
+
+        const cs = Math.max(0, kf(p, CORE)[0]);
+        if (cs > 0.01) {
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.arc(37, 32, 5.5 * cs, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof Path2D === 'undefined') return; // navigateur trop ancien : on garde le favicon statique
+
+    document.querySelectorAll('link[rel~="icon"]').forEach(l => l.remove());
+    const link = document.createElement('link');
+    link.rel = 'icon';
+    link.type = 'image/png';
+    document.head.appendChild(link);
+
+    const maj = (p) => { dessiner(ctx, p); link.href = canvas.toDataURL('image/png'); };
+
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { maj(45); return; }
+    maj(0);
+    // Chronologie basée sur l'horloge : l'animation reste calée même si le navigateur ralentit les timers (onglet en arrière-plan)
+    setInterval(() => maj(((Date.now() % DUREE) / DUREE) * 100), 70);
+})();
+
 const firebaseConfig = {
     apiKey: "AIzaSyA9cxdX1Fl_Xp9jY7cYTBow_85kbeQNDXc",
     authDomain: "darkroomnsi-bd41c.firebaseapp.com",
@@ -144,8 +272,13 @@ function confirmer({ titre = "Confirmation", message = "", bouton = "Confirmer",
 
 // ---------- Droits & modération des lobbies ----------
 // Le compte admin (Dev) et le créateur d'un lobby ont accès au panneau de modération.
-const ADMINS = ["Dev"];
-function estAdmin() { return ADMINS.includes(currentUsername); }
+// Dev est l'administrateur principal (intouchable) ; il peut nommer d'autres admins depuis le panneau Admin.
+// Les admins nommés sont stockés dans Firestore : workspace/admins -> { list: [pseudos] }
+const SUPER_ADMIN = "Dev";
+let adminsExtra = [];
+function estAdminPseudo(p) { return p === SUPER_ADMIN || adminsExtra.includes(p); }
+function estAdmin() { return estAdminPseudo(currentUsername); }
+function estSuperAdmin() { return currentUsername === SUPER_ADMIN; }
 function estCreateurLobby() { return !!(scope.id && lobbyData && lobbyData.owner === currentUsername); }
 function peutModerer() { return estAdmin() || estCreateurLobby(); }
 function peutSupprimerMessages() { return peutModerer(); }
@@ -179,7 +312,7 @@ function appliquerDroits() {
 function peutSupprimerCeMessage(m) {
     if (!m || !m._id) return false;
     if (m.sender === currentUsername) return true;
-    return peutSupprimerMessages() && (estAdmin() || !ADMINS.includes(m.sender));
+    return peutSupprimerMessages() && (estAdmin() || !estAdminPseudo(m.sender));
 }
 
 const ICONE_POUBELLE = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
@@ -525,9 +658,15 @@ async function mdpCorrect(stored, saisi) {
 }
 
 // ---------- Basculer Connexion / Inscription ----------
+// Relance l'animation d'intro du logo (utile quand l'image était cachée au chargement)
+function relancerLogo(img) {
+    if (img) img.src = 'logo-animated.svg?v=' + Date.now();
+}
+
 function afficherPanel(nom) {
     document.getElementById('loginPanel').style.display = nom === 'login' ? 'block' : 'none';
     document.getElementById('registerPanel').style.display = nom === 'register' ? 'block' : 'none';
+    relancerLogo(document.querySelector(nom === 'login' ? '#loginPanel .login-logo' : '#registerPanel .login-logo'));
 }
 document.getElementById('showRegister').addEventListener('click', (e) => { e.preventDefault(); afficherPanel('register'); });
 document.getElementById('showLogin').addEventListener('click', (e) => { e.preventDefault(); afficherPanel('login'); });
@@ -546,6 +685,7 @@ async function ouvrirSession(docId, data) {
 
     document.getElementById('login-screen').style.display = 'none';
     document.getElementById('app-content').style.display = 'flex';
+    relancerLogo(document.querySelector('.header-logo'));
     document.getElementById('user-display').innerText = "Utilisateur : " + data.id;
     usersMap[data.id] = data;
     document.getElementById('colorPicker').value = couleurUser(data.id);
@@ -560,6 +700,7 @@ async function ouvrirSession(docId, data) {
     initCollaborativeEditor();
     initUsersPresence();
     ecouterModerationGlobale();
+    ecouterAdmins();
     ecouterNotifications();
 }
 
@@ -1187,7 +1328,7 @@ async function deconnecterUtilisateur(pseudo) {
 async function actionModeration(type, pseudo) {
     const FV = firebase.firestore.FieldValue;
     // Dev est intouchable ; on ne se modère pas soi-même
-    if (ADMINS.includes(pseudo) || pseudo === currentUsername) return;
+    if (estAdminPseudo(pseudo) || pseudo === currentUsername) return;
     switch (type) {
         case 'mute':      return majModeration({ muted: FV.arrayUnion(pseudo) });
         case 'unmute':    return majModeration({ muted: FV.arrayRemove(pseudo) });
@@ -1220,6 +1361,38 @@ async function actionModeration(type, pseudo) {
     }
 }
 
+// Liste des admins nommés par Dev (partagée en temps réel)
+function ecouterAdmins() {
+    db.collection("workspace").doc("admins").onSnapshot(d => {
+        adminsExtra = d.exists && Array.isArray(d.data().list) ? d.data().list : [];
+        appliquerDroits();
+        renderMessages();
+        redessinerAdmin();
+        redessinerMembres();
+    }, e => console.error("Erreur d'écoute des admins:", e));
+}
+
+// Nommer / retirer un administrateur (réservé à Dev)
+async function basculerAdmin(pseudo, devenir) {
+    if (!estSuperAdmin() || pseudo === SUPER_ADMIN) return;
+    if (!(await confirmer({
+        titre: devenir ? "Nommer un administrateur" : "Retirer un administrateur",
+        message: devenir
+            ? `${pseudo} pourra modérer le chat, les lobbies et publier des notifications.`
+            : `${pseudo} perdra ses droits d'administrateur.`,
+        bouton: devenir ? "Nommer admin" : "Retirer",
+        danger: !devenir
+    }))) return;
+    const FV = firebase.firestore.FieldValue;
+    try {
+        await db.collection("workspace").doc("admins").set({ list: devenir ? FV.arrayUnion(pseudo) : FV.arrayRemove(pseudo) }, { merge: true });
+        afficherNotification(devenir ? `${pseudo} est maintenant administrateur` : `${pseudo} n'est plus administrateur`);
+    } catch (e) {
+        console.error("Erreur de gestion des admins:", e);
+        afficherNotification("Action impossible, réessaie");
+    }
+}
+
 function redessinerAdmin() {
     const modal = document.getElementById('adminModal');
     if (!modal || modal.style.display === 'none' || !peutModerer()) return;
@@ -1239,7 +1412,7 @@ function redessinerAdmin() {
     const boxMembres = document.getElementById('adminMembers');
     boxMembres.innerHTML = "";
     const tous = scope.id ? (lobbyMembers || []) : Object.keys(usersMap).sort((a, b) => a.localeCompare(b));
-    const cibles = tous.filter(p => p !== currentUsername && !ADMINS.includes(p));
+    const cibles = tous.filter(p => p !== currentUsername && !estAdminPseudo(p));
     if (!cibles.length) boxMembres.innerHTML = '<p class="admin-empty">Aucun autre membre ici.</p>';
     cibles.forEach(p => {
         const muet = listeModeration('muted').includes(p);
@@ -1255,6 +1428,33 @@ function redessinerAdmin() {
         if (!banni) actions.appendChild(creerBtn('ban', 'Bannir', p, true));
         boxMembres.appendChild(row);
     });
+
+    // Administrateurs : visible uniquement par Dev (tous les comptes, quel que soit l'espace)
+    const secAdmins = document.getElementById('adminAdminsSection');
+    if (secAdmins) {
+        secAdmins.style.display = estSuperAdmin() ? '' : 'none';
+        if (estSuperAdmin()) {
+            const boxAdmins = document.getElementById('adminAdmins');
+            boxAdmins.innerHTML = "";
+            const comptes = Object.keys(usersMap).filter(p => p !== SUPER_ADMIN);
+            // les admins déjà nommés en premier, puis les autres par ordre alphabétique
+            comptes.sort((a, b) => (estAdminPseudo(b) - estAdminPseudo(a)) || a.localeCompare(b));
+            if (!comptes.length) boxAdmins.innerHTML = '<p class="admin-empty">Aucun autre compte pour le moment.</p>';
+            comptes.forEach(p => {
+                const adm = estAdminPseudo(p);
+                const row = document.createElement('div');
+                row.className = 'admin-row';
+                row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span>${adm ? '<em class="admin-tag">admin</em>' : ''}</div><div class="admin-actions"></div>`;
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'admin-btn' + (adm ? ' danger' : '');
+                b.textContent = adm ? 'Retirer admin' : 'Nommer admin';
+                b.addEventListener('click', () => basculerAdmin(p, !adm));
+                row.querySelector('.admin-actions').appendChild(b);
+                boxAdmins.appendChild(row);
+            });
+        }
+    }
 
     // Bannis
     const boxBannis = document.getElementById('adminBanned');
