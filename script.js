@@ -224,8 +224,9 @@ function changerScope(nouveau) {
 function afficherNotification(message) {
     const toast = document.createElement('div');
     toast.style.position = 'fixed';
-    toast.style.bottom = '20px';
+    toast.style.bottom = 'calc(20px + var(--toast-offset, 0px) + env(safe-area-inset-bottom, 0px))';
     toast.style.right = '20px';
+    toast.style.maxWidth = 'calc(100vw - 40px)';
     toast.style.backgroundColor = '#fafafa';
     toast.style.color = '#000';
     toast.style.padding = '11px 18px';
@@ -309,8 +310,8 @@ function appliquerDroits() {
     if (adminBtn) adminBtn.style.display = peutModerer() ? '' : 'none';
     if (!peutModerer()) fermerAdmin();
     const trollBtn = document.getElementById('trollBtn');
-    if (trollBtn) trollBtn.style.display = estSuperAdmin() ? '' : 'none';
-    if (!estSuperAdmin()) fermerTroll();
+    if (trollBtn) trollBtn.style.display = estAdmin() ? '' : 'none';
+    if (!estAdmin()) fermerTroll();
 }
 
 // Un message est supprimable par son auteur, ou par un modérateur (les messages de Dev restent protégés)
@@ -860,7 +861,9 @@ function initUsersPresence() {
         visibles.forEach(user => {
             const div = document.createElement('div');
             div.className = 'user-item';
-            div.innerHTML = `<div class="status-indicator ${estEnLigne(user) ? 'online' : 'offline'}"></div><span class="color-dot-wrap${CROWNED_USERS.includes(user.id) ? ' crowned' : ''}"><span class="color-dot" style="background:${escapeHtml(couleurUser(user.id))}"></span>${CROWNED_USERS.includes(user.id) ? CROWN_SVG : ''}</span><span>${escapeHtml(nomAffiche(user.id))}</span>`;
+            div.innerHTML = `<div class="status-indicator ${estEnLigne(user) ? 'online' : 'offline'}"></div><span class="color-dot-wrap${CROWNED_USERS.includes(user.id) ? ' crowned' : ''}"><span class="color-dot" style="background:${escapeHtml(couleurUser(user.id))}"></span>${CROWNED_USERS.includes(user.id) ? CROWN_SVG : ''}</span><span>${escapeHtml(nomAffiche(user.id))}</span>${badgesHtml(user.id)}`;
+            div.dataset.pseudo = user.id;
+            div.title = 'Voir le profil';
             usersList.appendChild(div);
         });
     }
@@ -873,6 +876,9 @@ function initUsersPresence() {
         docs.forEach(u => { usersMap[u.id] = u; });
         dessinerMembres();
         renderMessages(); // une couleur a pu changer
+        redessinerCompte(); // le style de bulle ou les paliers ont pu changer
+        if (redessinerClassementClicker) redessinerClassementClicker(); // les scores ont pu changer
+        if (redessinerProfil) redessinerProfil(); // badges, score ou style d'un profil ouvert
         redessinerAdmin(); // un nouvel inscrit a pu apparaître dans le panneau
         redessinerTroll();
         const moiNom = usersMap[currentUsername];
@@ -907,18 +913,1120 @@ function renderMessages() {
         div.style.color = couleurTexte(userColor);
 
         div.className = `message ${colorClass}`;
+        appliquerStyleBulle(div, userColor, styleBulleDe(m.sender));
+        if (m._id) div.dataset.id = m._id;
+        if (m.sender !== currentUsername && Array.isArray(m.mentions) && m.mentions.includes(currentUsername)) div.classList.add('mentionne');
         const time = m.createdAt ? new Date(m.createdAt.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '...';
         // Modération : le créateur du lobby / Dev peuvent supprimer (les messages de Dev restent protégés)
         const supprimable = peutSupprimerCeMessage(m);
-        div.innerHTML = `<div class="message-info"><b>${escapeHtml(displayName)}</b> <div class="msg-meta"><span>${time}</span>${supprimable ? `<button type="button" class="msg-delete" title="Supprimer ce message" aria-label="Supprimer ce message">${ICONE_POUBELLE}</button>` : ''}</div></div><div class="message-text">${escapeHtml(m.text)}</div>`;
+        div.innerHTML = `<div class="message-info"><div class="msg-who"><b class="msg-author" data-pseudo="${escapeHtml(m.sender)}">${escapeHtml(displayName)}</b>${badgesHtml(m.sender)}</div> <div class="msg-meta"><span>${time}</span>${m._id ? boutonsActionMessage() : ''}${supprimable ? `<button type="button" class="msg-delete" title="Supprimer ce message" aria-label="Supprimer ce message">${ICONE_POUBELLE}</button>` : ''}</div></div>${citationHtml(m)}${urlImageSeule(m) ? '' : `<div class="message-text">${texteAvecMentions(m.text || '')}</div>`}`;
+        const imgEl = noeudImage(m);
+        if (imgEl) (div.querySelector('.msg-reply') || div.querySelector('.message-info')).after(imgEl);
         const delBtn = div.querySelector('.msg-delete');
         if (delBtn) delBtn.addEventListener('click', () => supprimerMessage(m));
+        branchierInteractions(div, m);
         chatBox.appendChild(div);
     });
+    // On oublie les images des messages supprimés
+    const ids = new Set(cachedMessages.map(m => m._id));
+    imagesCache.forEach((_, id) => { if (!ids.has(id)) imagesCache.delete(id); });
     if (proche) chatBox.scrollTop = chatBox.scrollHeight;
 }
 
-// ---------- Commandes troll (compte Dev uniquement) ----------
+// ---------- Réactions, réponses et mentions ----------
+// Champs ajoutés aux messages (tous facultatifs, les anciens messages restent valides) :
+//   reactions : { "👍": ["pseudo1", "pseudo2"], ... }
+//   replyTo   : { id, sender, text }   (message auquel on répond)
+//   mentions  : ["pseudo", ...]        (personnes citées avec @)
+const EMOJIS_REACTION = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+let reponseEnCours = null;
+let mentionRe = null, mentionCle = '';
+
+const ICONE_REPONDRE = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>`;
+const ICONE_REACTION = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>`;
+
+function boutonsActionMessage() {
+    return `<button type="button" class="msg-act msg-act-reply" title="Répondre" aria-label="Répondre">${ICONE_REPONDRE}</button>`
+         + `<button type="button" class="msg-act msg-act-react" title="Réagir" aria-label="Réagir">${ICONE_REACTION}</button>`;
+}
+
+function extraitMessage(m) {
+    if (urlImageSeule(m)) return '📷 Image';
+    return String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 120) || '📷 Image';
+}
+
+// --- Mentions
+function regexMentions() {
+    const ids = Object.keys(usersMap).filter(Boolean).sort((a, b) => b.length - a.length);
+    const cle = ids.join('\u0000');
+    if (cle !== mentionCle) {
+        mentionCle = cle;
+        mentionRe = ids.length
+            ? new RegExp('(?<![\\p{L}\\p{N}_])@(' + ids.map(i => i.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?![\\p{L}\\p{N}_])', 'giu')
+            : null;
+    }
+    return mentionRe;
+}
+function trouverMentions(texte) {
+    const re = regexMentions();
+    if (!re) return [];
+    re.lastIndex = 0;
+    const res = [];
+    let r;
+    while ((r = re.exec(texte))) {
+        const vrai = Object.keys(usersMap).find(k => k.toLowerCase() === r[1].toLowerCase()) || r[1];
+        res.push({ debut: r.index, fin: r.index + r[0].length, pseudo: vrai });
+    }
+    return res;
+}
+function texteAvecMentions(texte) {
+    let html = '', pos = 0;
+    trouverMentions(texte).forEach(mt => {
+        html += escapeHtml(texte.slice(pos, mt.debut));
+        const couleur = couleurUser(mt.pseudo);
+        html += `<span class="mention${mt.pseudo === currentUsername ? ' me' : ''}" style="background:${escapeHtml(couleur)};color:${couleurTexte(couleur)}">@${escapeHtml(nomAffiche(mt.pseudo))}</span>`;
+        pos = mt.fin;
+    });
+    return html + escapeHtml(texte.slice(pos));
+}
+
+// --- Réponses
+function citationHtml(m) {
+    const r = m.replyTo;
+    if (!r || !r.id) return '';
+    return `<div class="msg-reply" data-reply="${escapeHtml(r.id)}" role="button" tabindex="0" title="Voir le message d'origine"><b>${escapeHtml(nomAffiche(r.sender))}</b><span>${escapeHtml(r.text || '')}</span></div>`;
+}
+function allerAuMessage(id) {
+    const cible = Array.from(document.querySelectorAll('#chatBox .message')).find(el => el.dataset.id === id);
+    if (!cible) { afficherNotification("Le message d'origine n'existe plus"); return; }
+    cible.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    cible.classList.remove('flash');
+    void cible.offsetWidth;
+    cible.classList.add('flash');
+    setTimeout(() => cible.classList.remove('flash'), 1400);
+}
+function demarrerReponse(m) {
+    if (!m || !m._id) return;
+    reponseEnCours = { id: m._id, sender: m.sender, text: extraitMessage(m) };
+    const bar = document.getElementById('replyBar');
+    if (!bar) return;
+    bar.querySelector('.rb-text').innerHTML = `Réponse à <b>${escapeHtml(nomAffiche(m.sender))}</b> · <span>${escapeHtml(reponseEnCours.text)}</span>`;
+    bar.hidden = false;
+    const input = document.getElementById('userInput');
+    if (input && !input.disabled) input.focus();
+}
+function annulerReponse() {
+    reponseEnCours = null;
+    const bar = document.getElementById('replyBar');
+    if (bar) bar.hidden = true;
+}
+
+// Champs à joindre à un message qui part (réponse + mentions)
+function champsSupplementaires(texte) {
+    const extra = {};
+    if (reponseEnCours) extra.replyTo = { id: reponseEnCours.id, sender: reponseEnCours.sender, text: reponseEnCours.text };
+    const cites = Array.from(new Set(trouverMentions(texte || '').map(mt => mt.pseudo)));
+    if (cites.length) extra.mentions = cites;
+    return extra;
+}
+
+// Prévient la personne mentionnée ou celle à qui on répond (messages arrivés en direct uniquement)
+function notifierMentions(docs) {
+    docs.forEach(d => {
+        if (!d || d.sender === currentUsername) return;
+        if (Array.isArray(d.mentions) && d.mentions.includes(currentUsername)) afficherNotification(nomAffiche(d.sender) + " t'a mentionné");
+        else if (d.replyTo && d.replyTo.sender === currentUsername) afficherNotification(nomAffiche(d.sender) + " t'a répondu");
+    });
+}
+
+// --- Réactions
+function reactionsDe(m) {
+    const res = [];
+    const r = m.reactions || {};
+    Object.keys(r).forEach(emoji => { if (Array.isArray(r[emoji]) && r[emoji].length) res.push([emoji, r[emoji]]); });
+    return res;
+}
+async function basculerReaction(m, emoji) {
+    if (!m || !m._id) return;
+    if (estMuet()) { afficherNotification(banniGeneral() ? "Tu es banni du chat général" : "Tu as été rendu muet ici"); return; }
+    const deja = ((m.reactions || {})[emoji] || []).includes(currentUsername);
+    const op = deja ? firebase.firestore.FieldValue.arrayRemove(currentUsername) : firebase.firestore.FieldValue.arrayUnion(currentUsername);
+    try {
+        await scope.messages.doc(m._id).update(new firebase.firestore.FieldPath('reactions', emoji), op);
+    } catch (e) {
+        console.error("Erreur de réaction :", e);
+        afficherNotification("Impossible de réagir à ce message");
+    }
+}
+
+// ---------- Sélecteur d'émojis (façon Discord) ----------
+// Un seul panneau, utilisé pour le champ de message ET pour les réactions.
+// Recherche, catégories, récents (mémorisés sur l'appareil), aperçu au survol.
+// Maj + clic sur un émoji : le panneau reste ouvert pour en choisir plusieurs.
+const CATEGORIES_EMOJI = [
+    { id: 'smileys', nom: 'Smileys et émotions', icone: '😀', liste: `
+😀 sourire content grin
+😃 sourire heureux joie
+😄 sourire yeux rieurs
+😁 grand sourire
+😆 rire fou rire
+😅 rire soulagement sueur
+🤣 mort de rire rofl lol
+😂 larmes de joie rire pleurer
+🙂 sourire leger
+🙃 a l'envers
+😉 clin d'oeil wink
+😊 sourire timide rougir
+😇 ange innocent
+🥰 amoureux coeurs adorer
+😍 yeux coeurs amour
+🤩 impressionne etoiles wow
+😘 bisou kiss
+😗 bisou
+😚 bisou yeux fermes
+😙 bisou sourire
+😋 miam delicieux
+😛 langue
+😜 langue clin d'oeil
+🤪 fou zinzin
+😝 langue yeux fermes
+🤑 argent riche
+🤗 calin hug
+🤭 oups main bouche gloussement
+🤫 chut secret
+🤔 reflexion hmm penser
+🤐 bouche fermee zip
+🤨 sourcil suspect sceptique
+😐 neutre
+😑 inexpressif
+😶 sans bouche silence
+😏 sourire en coin smirk
+😒 blase agace
+🙄 yeux au ciel soupir
+😬 grimace gene
+🤥 menteur pinocchio
+😌 soulage apaise
+😔 triste pensif
+😪 endormi
+🤤 bave
+😴 dormir zzz sommeil
+😷 masque malade
+🤒 fievre thermometre malade
+🤕 blesse bandage
+🤢 nausee degout
+🤮 vomir
+🤧 eternuement atchoum
+🥵 chaud
+🥶 froid gele
+🥴 etourdi ivre
+😵 vertige knock out
+🤯 explose tete mind blown
+🤠 cowboy
+🥳 fete anniversaire party
+😎 lunettes cool
+🤓 intello nerd
+🧐 monocle
+😕 confus
+😟 inquiet
+🙁 triste leger
+☹️ triste
+😮 surpris bouche ouverte
+😯 etonne
+😲 choque
+😳 gene rougir
+🥺 supplie yeux de chiot
+😦 consterne
+😧 angoisse
+😨 peur
+😰 anxieux sueur froide
+😥 decu soulage
+😢 pleure larme triste
+😭 sanglots pleurer beaucoup
+😱 cri horreur peur
+😖 frustre
+😣 persevere
+😞 decu
+😓 sueur froide
+😩 epuise
+😫 fatigue
+🥱 baille ennui
+😤 colere vapeur
+😡 en colere rage
+😠 furieux
+🤬 insultes jurons
+😈 diable sourire
+👿 diable colere
+💀 crane mort
+☠️ tete de mort
+💩 caca
+🤡 clown
+👻 fantome
+👽 alien extraterrestre
+🤖 robot
+😺 chat content
+😸 chat rire
+😻 chat coeurs
+🙈 singe ne pas voir
+🙉 singe ne pas entendre
+🙊 singe ne pas parler
+` },
+    { id: 'gestes', nom: 'Gestes et personnes', icone: '👍', liste: `
+👍 pouce en l'air ok like
+👎 pouce en bas dislike
+👌 parfait ok
+🤌 doigts italien
+✌️ victoire paix
+🤞 doigts croises chance
+🤟 je t'aime main
+🤘 rock cornes
+🤙 appelle moi shaka
+👈 gauche doigt
+👉 droite doigt
+👆 haut doigt
+👇 bas doigt
+☝️ index leve
+✋ main stop
+🤚 main levee
+🖐️ main ouverte
+🖖 vulcain spock
+👋 salut bonjour coucou
+👏 applaudir bravo
+🙌 mains en l'air hourra
+👐 mains ouvertes
+🤲 paumes
+🤝 poignee de main accord
+🙏 merci priere svp
+✍️ ecrire
+💪 muscle force biceps
+🦾 bras robot
+🧠 cerveau
+👀 yeux regard
+👁️ oeil
+👅 langue
+👄 bouche
+🫶 coeur mains
+🫡 salut militaire
+🫠 fond
+🫣 yeux caches
+🫢 main bouche surpris
+🥹 emu larmes
+🧑‍💻 developpeur codeur ordinateur
+👨‍💻 homme codeur
+👩‍💻 femme codeuse
+🕵️ detective espion
+🥷 ninja
+🧙 mage sorcier
+🧛 vampire
+🧟 zombie
+🦸 super heros
+🤷 hausser epaules
+🤦 facepalm
+🙋 lever la main
+💁 information
+🙆 ok geste
+🙅 non geste
+🧍 debout
+🏃 courir
+💃 danser danse
+🕺 danse homme
+` },
+    { id: 'coeurs', nom: 'Coeurs et symboles', icone: '❤️', liste: `
+❤️ coeur rouge amour
+🧡 coeur orange
+💛 coeur jaune
+💚 coeur vert
+💙 coeur bleu
+💜 coeur violet
+🖤 coeur noir
+🤍 coeur blanc
+🤎 coeur marron
+💔 coeur brise
+❤️‍🔥 coeur en feu
+💕 deux coeurs
+💞 coeurs tournants
+💓 coeur battant
+💗 coeur grandissant
+💖 coeur brillant
+💘 coeur fleche cupidon
+💝 coeur cadeau
+💯 cent parfait 100
+💢 colere
+💥 explosion collision boom
+💫 etourdi etoile
+💦 gouttes eau sueur
+💨 vitesse fumee
+💬 bulle message
+💭 pensee bulle
+💤 zzz dormir
+🔥 feu flamme chaud lit
+✨ etincelles brillant magie
+⭐ etoile
+🌟 etoile brillante
+⚡ eclair foudre electricite
+❄️ flocon neige
+✅ valide coche ok
+☑️ case cochee
+✔️ coche
+❌ croix non erreur
+❎ croix verte
+❓ question
+❔ question blanche
+❗ exclamation
+❕ exclamation blanche
+‼️ double exclamation
+⚠️ attention danger
+🚫 interdit
+⛔ sens interdit
+🔞 18 plus interdit mineurs
+♻️ recyclage
+➕ plus
+➖ moins
+➗ diviser
+✖️ multiplier
+🔴 rond rouge
+🟠 rond orange
+🟡 rond jaune
+🟢 rond vert
+🔵 rond bleu
+🟣 rond violet
+⚫ rond noir
+⚪ rond blanc
+🔺 triangle rouge haut
+🔻 triangle rouge bas
+➡️ fleche droite
+⬅️ fleche gauche
+⬆️ fleche haut
+⬇️ fleche bas
+🔄 rafraichir boucle
+🔁 repeter
+🆗 ok
+🆕 nouveau new
+🆒 cool
+🔔 cloche notification
+🔕 cloche muet
+` },
+    { id: 'animaux', nom: 'Animaux et nature', icone: '🐱', liste: `
+🐶 chien
+🐱 chat
+🐭 souris
+🐹 hamster
+🐰 lapin
+🦊 renard
+🐻 ours
+🐼 panda
+🐨 koala
+🐯 tigre
+🦁 lion
+🐮 vache
+🐷 cochon
+🐸 grenouille
+🐵 singe
+🐔 poule
+🐧 pingouin manchot
+🐦 oiseau
+🦆 canard
+🦅 aigle
+🦉 hibou chouette
+🦇 chauve-souris
+🐺 loup
+🐗 sanglier
+🐴 cheval
+🦄 licorne
+🐝 abeille
+🐛 chenille ver bug
+🦋 papillon
+🐌 escargot
+🐞 coccinelle bug
+🐜 fourmi
+🕷️ araignee
+🐢 tortue
+🐍 serpent python
+🦎 lezard
+🐙 pieuvre
+🦑 calamar
+🦀 crabe
+🐠 poisson tropical
+🐟 poisson
+🐬 dauphin
+🐳 baleine
+🦈 requin
+🐊 crocodile
+🐘 elephant
+🦒 girafe
+🦓 zebre
+🦘 kangourou
+🐪 chameau
+🦥 paresseux
+🦔 herisson
+🐉 dragon
+🦖 t-rex dinosaure
+🦕 dinosaure
+🌵 cactus
+🎄 sapin noel
+🌲 arbre conifere
+🌳 arbre
+🌴 palmier
+🌱 pousse
+🍀 trefle chance
+🍁 feuille erable
+🍂 feuilles mortes automne
+🌸 fleur cerisier
+🌹 rose
+🌻 tournesol
+🌼 fleur
+🍄 champignon
+🌍 terre europe afrique
+🌙 lune
+☀️ soleil
+⛅ nuage soleil
+☁️ nuage
+🌧️ pluie
+⛈️ orage
+🌈 arc-en-ciel
+☔ parapluie pluie
+🌊 vague
+` },
+    { id: 'nourriture', nom: 'Nourriture et boissons', icone: '🍕', liste: `
+🍏 pomme verte
+🍎 pomme
+🍐 poire
+🍊 orange mandarine
+🍋 citron
+🍌 banane
+🍉 pasteque
+🍇 raisin
+🍓 fraise
+🫐 myrtille
+🍒 cerises
+🍑 peche
+🥭 mangue
+🍍 ananas
+🥥 noix de coco
+🥝 kiwi
+🍅 tomate
+🥑 avocat
+🥦 brocoli
+🥕 carotte
+🌽 mais
+🌶️ piment
+🥔 pomme de terre
+🍠 patate douce
+🥐 croissant
+🍞 pain
+🥖 baguette
+🥨 bretzel
+🧀 fromage
+🥚 oeuf
+🍳 oeuf au plat poele
+🥞 pancakes crepes
+🥓 bacon
+🥩 viande steak
+🍗 cuisse de poulet
+🍖 viande os
+🌭 hot dog
+🍔 hamburger burger
+🍟 frites
+🍕 pizza
+🥪 sandwich
+🌮 taco
+🌯 burrito wrap
+🥗 salade
+🍝 spaghetti pates
+🍜 ramen nouilles
+🍲 ragout marmite
+🍛 curry
+🍣 sushi
+🍱 bento
+🥟 raviolis gyoza
+🍤 crevette tempura
+🍙 onigiri riz
+🍚 riz
+🍦 glace cornet
+🍧 granite
+🍨 glace
+🍩 donut beignet
+🍪 cookie biscuit
+🎂 gateau anniversaire
+🍰 part de gateau
+🧁 cupcake
+🥧 tarte
+🍫 chocolat
+🍬 bonbon
+🍭 sucette
+🍿 pop-corn
+☕ cafe
+🍵 the
+🧋 bubble tea
+🥤 soda gobelet
+🍺 biere
+🍻 bieres trinquer
+🥂 champagne trinquer
+🍷 vin
+🍸 cocktail
+🍹 cocktail tropical
+🧃 jus
+🥛 lait
+💧 goutte eau
+` },
+    { id: 'activites', nom: 'Activités', icone: '🎮', liste: `
+⚽ football foot
+🏀 basket
+🏈 football americain
+⚾ baseball
+🎾 tennis
+🏐 volley
+🏉 rugby
+🎱 billard
+🏓 ping-pong
+🏸 badminton
+🥊 boxe gant
+🥋 arts martiaux judo
+⛳ golf
+🏹 tir a l'arc
+🎣 peche
+🛹 skateboard
+🏆 trophee coupe victoire
+🥇 medaille or premier
+🥈 medaille argent deuxieme
+🥉 medaille bronze troisieme
+🏅 medaille
+🎯 cible dans le mille
+🎳 bowling
+🎮 manette jeu video gaming
+🕹️ joystick
+🎲 de jeu hasard
+🧩 puzzle
+♟️ echecs
+🎰 machine a sous casino
+🎨 peinture art palette
+🎭 theatre masques
+🎬 clap cinema
+🎤 micro chanter
+🎧 casque ecouteurs musique
+🎵 note de musique
+🎶 notes de musique
+🎹 piano clavier
+🥁 batterie tambour
+🎸 guitare
+🎷 saxophone
+🎺 trompette
+🎻 violon
+🎉 fete confettis tada
+🎊 confettis boule
+🎈 ballon
+🎁 cadeau
+🎀 ruban
+🪩 boule a facettes disco
+` },
+    { id: 'voyages', nom: 'Voyages et lieux', icone: '🚗', liste: `
+🚗 voiture
+🚕 taxi
+🚌 bus
+🏎️ voiture de course
+🚓 police
+🚑 ambulance
+🚒 pompiers
+🚚 camion
+🚜 tracteur
+🏍️ moto
+🚲 velo
+🛴 trottinette
+🚂 train locomotive
+🚄 tgv train rapide
+✈️ avion
+🛫 decollage
+🚀 fusee
+🛸 ovni soucoupe
+🚁 helicoptere
+⛵ voilier
+🚢 bateau
+⚓ ancre
+🏠 maison
+🏡 maison jardin
+🏢 immeuble bureau
+🏥 hopital
+🏫 ecole
+🏰 chateau
+🗼 tour eiffel paris
+🗽 statue liberte
+🗻 mont fuji montagne
+🏔️ montagne neige
+🏖️ plage
+🏝️ ile deserte
+🌋 volcan
+🏕️ camping
+🌆 ville crepuscule
+🌃 nuit etoilee ville
+🌉 pont nuit
+🎡 grande roue
+🎢 montagnes russes
+⌛ sablier
+⏰ reveil
+🕐 horloge heure
+` },
+    { id: 'objets', nom: 'Objets', icone: '💡', liste: `
+⌚ montre
+📱 telephone portable
+💻 ordinateur portable
+🖥️ ordinateur bureau
+⌨️ clavier
+🖱️ souris ordinateur
+💾 disquette sauvegarde
+💿 cd
+📷 appareil photo
+📹 camera video
+📺 television
+📻 radio
+🔋 batterie pile
+🔌 prise electrique
+💡 ampoule idee
+🔦 lampe torche
+🕯️ bougie
+💸 argent qui vole billet
+💰 sac d'argent
+💳 carte bancaire
+💎 diamant gemme
+🔧 cle a molette outil
+🔨 marteau
+🛠️ outils reparation
+⚙️ engrenage parametres
+🧲 aimant
+🔫 pistolet a eau
+💣 bombe
+🔪 couteau
+🛡️ bouclier protection
+🔮 boule de cristal
+🧪 eprouvette science
+🔬 microscope
+🔭 telescope
+💊 pilule medicament
+💉 seringue
+🔑 cle
+🔒 cadenas ferme verrou
+🔓 cadenas ouvert
+📦 colis paquet boite
+📫 boite aux lettres
+✉️ enveloppe courrier mail
+📧 email
+📝 note memo ecrire
+📁 dossier
+📂 dossier ouvert
+📅 calendrier
+📌 punaise epingle
+📎 trombone
+📏 regle
+✂️ ciseaux
+🗑️ poubelle supprimer
+📚 livres
+📖 livre ouvert
+📰 journal
+🔍 loupe recherche
+🔎 loupe droite
+📢 megaphone annonce
+📣 porte-voix
+🚩 drapeau rouge
+🏁 drapeau arrivee
+🏴 drapeau noir
+🏳️‍🌈 drapeau arc-en-ciel
+🏴‍☠️ pirate
+🪄 baguette magique
+🧸 ours en peluche
+🛒 caddie panier
+👑 couronne roi
+🎩 chapeau haut de forme
+🧢 casquette
+👓 lunettes
+🕶️ lunettes de soleil
+👟 basket chaussure
+👕 t-shirt
+🧦 chaussettes
+💍 bague
+` },
+    { id: 'drapeaux', nom: 'Drapeaux', icone: '🏁', liste: `
+🇫🇷 france francais
+🇧🇪 belgique
+🇨🇭 suisse
+🇨🇦 canada
+🇬🇧 royaume-uni angleterre
+🇺🇸 etats-unis usa
+🇩🇪 allemagne
+🇪🇸 espagne
+🇮🇹 italie
+🇵🇹 portugal
+🇲🇦 maroc
+🇩🇿 algerie
+🇹🇳 tunisie
+🇸🇳 senegal
+🇧🇷 bresil
+🇯🇵 japon
+🇰🇷 coree du sud
+🇨🇳 chine
+🇪🇺 europe union europeenne
+🇺🇦 ukraine
+` }
+].map(c => ({
+    ...c,
+    emojis: c.liste.trim().split('\n').map(l => {
+        const i = l.indexOf(' ');
+        return { e: l.slice(0, i), nom: l.slice(i + 1), cherche: sansAccents(l.slice(i + 1)) };
+    })
+}));
+
+function sansAccents(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+
+const CLE_EMOJIS_RECENTS = 'codecore_emojis_recents';
+function emojisRecents() {
+    try {
+        const r = JSON.parse(localStorage.getItem(CLE_EMOJIS_RECENTS) || '[]');
+        return Array.isArray(r) ? r.filter(x => typeof x === 'string').slice(0, 24) : [];
+    } catch (e) { return []; }
+}
+function memoriserEmojiRecent(e) {
+    try {
+        const r = [e].concat(emojisRecents().filter(x => x !== e)).slice(0, 24);
+        localStorage.setItem(CLE_EMOJIS_RECENTS, JSON.stringify(r));
+    } catch (err) { /* stockage indisponible : on ignore */ }
+}
+function infosEmoji(e) {
+    for (const c of CATEGORIES_EMOJI) { const t = c.emojis.find(x => x.e === e); if (t) return t; }
+    return { e, nom: '', cherche: '' };
+}
+
+let panneauEmojis = null;
+function fermerSelecteurEmojis() {
+    if (panneauEmojis) { panneauEmojis.remove(); panneauEmojis = null; }
+}
+// ancre : bouton qui a ouvert le panneau ; auChoix(emoji) : appelé à chaque émoji choisi
+function ouvrirSelecteurEmojis(ancre, auChoix) {
+    fermerSelecteurEmojis();
+    const panneau = document.createElement('div');
+    panneau.className = 'emoji-panel';
+    panneau.setAttribute('role', 'dialog');
+    panneau.setAttribute('aria-label', 'Choisir un émoji');
+    panneau.innerHTML = `
+        <div class="ep-top"><input type="search" class="ep-search" placeholder="Rechercher un émoji…" autocomplete="off" spellcheck="false" aria-label="Rechercher un émoji"></div>
+        <div class="ep-tabs" role="tablist"></div>
+        <div class="ep-body"></div>
+        <div class="ep-foot"><span class="ep-prev">😀</span><span class="ep-name">Maj + clic pour en ajouter plusieurs</span></div>`;
+    const recherche = panneau.querySelector('.ep-search');
+    const onglets = panneau.querySelector('.ep-tabs');
+    const corps = panneau.querySelector('.ep-body');
+    const apercu = panneau.querySelector('.ep-prev');
+    const nomApercu = panneau.querySelector('.ep-name');
+    const aideInitiale = nomApercu.textContent;
+
+    const boutonEmoji = (e, nom) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ep-emoji';
+        b.textContent = e;
+        b.dataset.e = e;
+        b.dataset.nom = nom || '';
+        b.setAttribute('aria-label', nom || e);
+        return b;
+    };
+    const section = (id, titre, liste) => {
+        const s = document.createElement('div');
+        s.className = 'ep-section';
+        s.dataset.cat = id;
+        const h = document.createElement('div');
+        h.className = 'ep-title';
+        h.textContent = titre;
+        const g = document.createElement('div');
+        g.className = 'ep-grid';
+        liste.forEach(x => g.appendChild(boutonEmoji(x.e, x.nom)));
+        s.appendChild(h); s.appendChild(g);
+        return s;
+    };
+    function construire() {
+        corps.innerHTML = '';
+        const rec = emojisRecents();
+        const base = rec.length ? rec : EMOJIS_REACTION;
+        corps.appendChild(section('recents', rec.length ? 'Récents' : 'Fréquents', base.map(infosEmoji)));
+        CATEGORIES_EMOJI.forEach(c => corps.appendChild(section(c.id, c.nom, c.emojis)));
+    }
+    function construireOnglets() {
+        const defs = [{ id: 'recents', icone: '🕘', nom: 'Récents' }].concat(CATEGORIES_EMOJI);
+        defs.forEach(c => {
+            const t = document.createElement('button');
+            t.type = 'button';
+            t.className = 'ep-tab';
+            t.textContent = c.icone;
+            t.title = c.nom;
+            t.setAttribute('aria-label', c.nom);
+            t.addEventListener('click', () => {
+                recherche.value = '';
+                construire();
+                const s = corps.querySelector(`[data-cat="${c.id}"]`);
+                if (s) corps.scrollTop = s.offsetTop - corps.offsetTop;
+            });
+            onglets.appendChild(t);
+        });
+    }
+    function filtrer() {
+        const q = sansAccents(recherche.value.trim());
+        if (!q) { construire(); return; }
+        const trouves = [];
+        CATEGORIES_EMOJI.forEach(c => c.emojis.forEach(x => { if (x.cherche.includes(q) || x.e === q) trouves.push(x); }));
+        corps.innerHTML = '';
+        if (!trouves.length) {
+            const v = document.createElement('div');
+            v.className = 'ep-empty';
+            v.textContent = 'Aucun émoji trouvé';
+            corps.appendChild(v);
+        } else corps.appendChild(section('resultats', 'Résultats', trouves));
+        corps.scrollTop = 0;
+    }
+    function choisir(e, garderOuvert) {
+        memoriserEmojiRecent(e);
+        auChoix(e);
+        if (garderOuvert) { if (!recherche.value) construire(); } else fermerSelecteurEmojis();
+    }
+
+    corps.addEventListener('click', (ev) => {
+        const b = ev.target.closest('.ep-emoji');
+        if (!b) return;
+        ev.stopPropagation();
+        choisir(b.dataset.e, ev.shiftKey);
+    });
+    corps.addEventListener('mouseover', (ev) => {
+        const b = ev.target.closest('.ep-emoji');
+        if (!b) return;
+        apercu.textContent = b.dataset.e;
+        nomApercu.textContent = b.dataset.nom ? b.dataset.nom.split(' ')[0] : '';
+    });
+    corps.addEventListener('mouseleave', () => { nomApercu.textContent = aideInitiale; });
+    recherche.addEventListener('input', filtrer);
+    recherche.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+            ev.preventDefault();
+            const premier = corps.querySelector('.ep-emoji');
+            if (premier) choisir(premier.dataset.e, ev.shiftKey);
+        }
+    });
+    panneau.addEventListener('click', (ev) => ev.stopPropagation());
+
+    construireOnglets();
+    construire();
+    document.body.appendChild(panneau);
+
+    // Placement : au-dessus de l'ancre si possible, sinon en dessous ; toujours dans l'écran
+    const r = ancre.getBoundingClientRect();
+    const w = panneau.offsetWidth, h = panneau.offsetHeight;
+    const gauche = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    const haut = r.top - h - 8 >= 8 ? r.top - h - 8 : Math.max(8, Math.min(window.innerHeight - h - 8, r.bottom + 8));
+    panneau.style.left = gauche + 'px';
+    panneau.style.top = haut + 'px';
+    panneau.dataset.ancre = ancre.id || '';
+    panneau._ancre = ancre;
+    panneauEmojis = panneau;
+    recherche.focus({ preventScroll: true });
+}
+document.addEventListener('click', (e) => {
+    if (panneauEmojis && !panneauEmojis.contains(e.target) && !(panneauEmojis._ancre && panneauEmojis._ancre.contains(e.target))) fermerSelecteurEmojis();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panneauEmojis) { e.stopImmediatePropagation(); const a = panneauEmojis._ancre; fermerSelecteurEmojis(); if (a && a.id === 'emojiBtn') { const i = document.getElementById('userInput'); if (i) i.focus(); } } }, true);
+
+// Insère un émoji à la position du curseur dans le champ de message
+function insererEmojiDansSaisie(e) {
+    const input = document.getElementById('userInput');
+    if (!input || input.disabled) return;
+    input.focus();
+    const debut = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const fin = input.selectionEnd == null ? debut : input.selectionEnd;
+    input.setRangeText(e, debut, fin, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// Réactions : le panneau complet s'ouvre depuis le bouton « Réagir » du message
+function fermerSelecteurReactions() { fermerSelecteurEmojis(); }
+function ouvrirSelecteurReactions(bouton, m) {
+    ouvrirSelecteurEmojis(bouton, (emoji) => basculerReaction(m, emoji));
+}
+
+function branchierInteractions(div, m) {
+    const rep = div.querySelector('.msg-act-reply');
+    if (rep) rep.addEventListener('click', () => demarrerReponse(m));
+    const rea = div.querySelector('.msg-act-react');
+    if (rea) rea.addEventListener('click', (e) => { e.stopPropagation(); if (panneauEmojis && panneauEmojis._ancre === rea) fermerSelecteurEmojis(); else ouvrirSelecteurReactions(rea, m); });
+    const cit = div.querySelector('.msg-reply');
+    if (cit) {
+        const aller = () => allerAuMessage(cit.dataset.reply);
+        cit.addEventListener('click', aller);
+        cit.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); aller(); } });
+    }
+    const reactions = reactionsDe(m);
+    if (reactions.length && m._id) {
+        const ligne = document.createElement('div');
+        ligne.className = 'msg-reacts';
+        reactions.forEach(([emoji, users]) => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'react-chip' + (users.includes(currentUsername) ? ' mine' : '');
+            chip.title = users.map(nomAffiche).join(', ');
+            chip.innerHTML = `<span>${escapeHtml(emoji)}</span><span class="rc-n">${users.length}</span>`;
+            chip.addEventListener('click', () => basculerReaction(m, emoji));
+            ligne.appendChild(chip);
+        });
+        div.appendChild(ligne);
+    }
+}
+
+// --- Barre de réponse + menu d'autocomplétion des @mentions (champ de saisie du chat)
+function initReponseEtMentions(input) {
+    document.getElementById('replyCancel').addEventListener('click', annulerReponse);
+    const menu = document.getElementById('mentionMenu');
+    let items = [], index = 0, ctx = null;
+
+    function fermer() { menu.style.display = 'none'; menu.innerHTML = ''; items = []; ctx = null; }
+    function contexte() {
+        const pos = input.selectionStart;
+        const mt = /(^|\s)@([^\s@]*)$/.exec(input.value.slice(0, pos));
+        return mt ? { debut: pos - mt[2].length - 1, fin: pos, requete: mt[2].toLowerCase() } : null;
+    }
+    function candidats(q) {
+        const ouvert = (u) => !lobbyMembers || lobbyMembers.includes(u.id);
+        const tous = Object.values(usersMap).filter(u => u && u.id && u.id !== currentUsername && ouvert(u));
+        const debut = [], contient = [];
+        tous.forEach(u => {
+            const a = u.id.toLowerCase(), b = nomAffiche(u.id).toLowerCase();
+            if (a.startsWith(q) || b.startsWith(q)) debut.push(u);
+            else if (q && (a.includes(q) || b.includes(q))) contient.push(u);
+        });
+        return debut.concat(contient).slice(0, 6);
+    }
+    function dessiner() {
+        menu.innerHTML = '';
+        items.forEach((u, i) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.setAttribute('role', 'option');
+            b.className = 'mention-item' + (i === index ? ' active' : '');
+            const nom = nomAffiche(u.id);
+            b.innerHTML = `<span class="color-dot" style="background:${escapeHtml(couleurUser(u.id))}"></span><span class="mi-name">${escapeHtml(nom)}</span>${nom !== u.id ? `<span class="mi-id">@${escapeHtml(u.id)}</span>` : ''}`;
+            b.addEventListener('mousedown', (e) => { e.preventDefault(); choisir(u); });
+            menu.appendChild(b);
+        });
+        menu.style.display = 'block';
+    }
+    function maj() {
+        ctx = contexte();
+        if (!ctx) return fermer();
+        items = candidats(ctx.requete);
+        if (!items.length) return fermer();
+        if (index >= items.length) index = 0;
+        dessiner();
+    }
+    function choisir(u) {
+        if (!ctx) return;
+        const avant = input.value.slice(0, ctx.debut), apres = input.value.slice(ctx.fin);
+        input.value = avant + '@' + u.id + ' ' + apres;
+        const pos = (avant + '@' + u.id + ' ').length;
+        input.setSelectionRange(pos, pos);
+        fermer();
+        input.focus();
+    }
+
+    input.addEventListener('input', () => { index = 0; maj(); });
+    input.addEventListener('click', maj);
+    input.addEventListener('blur', () => setTimeout(fermer, 120));
+    input.addEventListener('keydown', (e) => {
+        if (menu.style.display === 'none' || !items.length) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); index = (index + 1) % items.length; dessiner(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); index = (index - 1 + items.length) % items.length; dessiner(); }
+        else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choisir(items[index]); }
+        else if (e.key === 'Escape') { e.preventDefault(); fermer(); }
+    });
+    input.addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') maj(); });
+}
+
+// ---------- Images & GIF dans le chat ----------
+// Pas de stockage de fichiers : l'image est compressée dans le navigateur puis enregistrée dans le message (limite Firestore ~1 Mo).
+// Les GIF ne peuvent pas être recompressés sans perdre l'animation : ils sont acceptés tels quels sous 640 Ko.
+// Un message qui ne contient qu'un lien https direct vers une image / un GIF s'affiche aussi comme image (pour les GIF plus lourds).
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const GIF_MAX_OCTETS = 640 * 1024;
+const IMAGE_MAX_CARACTERES = 700000;
+const IMAGE_DATA_RE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+const IMAGE_URL_RE = /^https:\/\/[^\s]+\.(gif|png|jpe?g|webp)(\?[^\s]*)?$/i;
+const imagesCache = new Map();   // id du message -> <img> déjà décodée (évite le clignotement à chaque rafraîchissement)
+
+function urlImageSeule(m) { return !m.image && typeof m.text === 'string' && IMAGE_URL_RE.test(m.text.trim()); }
+
+function noeudImage(m) {
+    let src = null;
+    if (m.image) src = IMAGE_DATA_RE.test(m.image) ? m.image : null;
+    else if (urlImageSeule(m)) src = m.text.trim();
+    if (!src) return null;
+    let img = imagesCache.get(m._id);
+    if (!img) {
+        img = document.createElement('img');
+        img.className = 'msg-image';
+        img.alt = 'Image envoyée par ' + nomAffiche(m.sender);
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('load', () => {
+            const box = document.getElementById('chatBox');
+            if (box && box.scrollHeight - box.scrollTop - box.clientHeight < img.offsetHeight + 80) box.scrollTop = box.scrollHeight;
+        });
+        img.addEventListener('error', () => { img.classList.add('broken'); img.alt = 'Image introuvable'; });
+        img.addEventListener('click', () => ouvrirVisionneuse(img.currentSrc || img.src));
+        img.src = src;
+        if (m._id) imagesCache.set(m._id, img);
+    }
+    return img;
+}
+
+function ouvrirVisionneuse(src) {
+    document.getElementById('imageViewerImg').src = src;
+    document.getElementById('imageViewer').style.display = 'flex';
+}
+function fermerVisionneuse() {
+    const v = document.getElementById('imageViewer');
+    if (v) v.style.display = 'none';
+}
+(function initVisionneuse() {
+    document.getElementById('imageViewer').addEventListener('click', fermerVisionneuse);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerVisionneuse(); });
+})();
+
+function lireDataURL(blob) {
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+}
+function chargerImage(src) {
+    return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Image illisible")); i.src = src; });
+}
+
+// Renvoie une data URL prête à être stockée (redimensionnée / compressée si besoin)
+async function preparerImage(file) {
+    if (!IMAGE_TYPES.includes(file.type)) throw new Error("Format non pris en charge (PNG, JPG, GIF, WebP)");
+    if (file.type === 'image/gif') {
+        if (file.size > GIF_MAX_OCTETS) throw new Error("GIF trop lourd (640 Ko max) : colle plutôt son lien direct en .gif");
+        return lireDataURL(file);
+    }
+    const img = await chargerImage(await lireDataURL(file));
+    const dessiner = (w, h, fond) => {
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        if (fond) { ctx.fillStyle = fond; ctx.fillRect(0, 0, w, h); }
+        ctx.drawImage(img, 0, 0, w, h);
+        return cv;
+    };
+    for (const max of [1000, 800, 600, 450]) {
+        const ratio = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+        const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+        for (const q of [0.85, 0.7, 0.55]) {
+            let url = dessiner(w, h).toDataURL('image/webp', q);
+            if (!url.startsWith('data:image/webp')) url = dessiner(w, h, '#ffffff').toDataURL('image/jpeg', q); // navigateur sans encodeur WebP
+            if (url.length <= IMAGE_MAX_CARACTERES) return url;
+        }
+    }
+    throw new Error("Image trop lourde, même compressée");
+}
+
+// ---------- Commandes troll (Dev + admins nommés) ----------
 // /nick <pseudo> <nom>   change le nom affiché de quelqu'un (visible par tous)
 // /unnick <pseudo|all>   rend le vrai nom (à une personne ou à tout le monde)
 // /shake /flip /disco /confetti   effets visuels de 3 à 6 s chez tous les connectés
@@ -967,7 +2075,7 @@ async function lancerEffet(type, texte, cible) {
 
 // Retourne true si la commande a été reconnue et traitée
 async function commandeTroll(txt) {
-    if (!estSuperAdmin()) return false;
+    if (!estAdmin()) return false;
     const [cmdBrute, ...autres] = txt.split(' ');
     const cmd = cmdBrute.toLowerCase();
     const reste = autres.join(' ').trim();
@@ -975,7 +2083,8 @@ async function commandeTroll(txt) {
         if (cmd === '/nick') {
             const cible = trouverCible(reste);
             if (!cible) { afficherNotification("Usage : /nick <pseudo> <nouveau nom>"); return true; }
-            if (cible.pseudo === SUPER_ADMIN) { afficherNotification("Tu ne peux pas te renommer toi-même"); return true; }
+            if (cible.pseudo === SUPER_ADMIN) { afficherNotification("Dev est intouchable"); return true; }
+            if (cible.pseudo === currentUsername) { afficherNotification("Tu ne peux pas te renommer toi-même"); return true; }
             const nom = cible.suite.replace(/\s+/g, ' ').slice(0, SURNOM_MAX);
             if (!nom) { afficherNotification("Usage : /nick <pseudo> <nouveau nom>"); return true; }
             afficherNotification(await definirSurnom(cible.pseudo, nom) ? `${cible.pseudo} s'appelle maintenant « ${nom} »` : "Compte introuvable");
@@ -1081,7 +2190,7 @@ function jouerEffet(type, texte) {
     } else if (type === 'bsod') {
         const d = document.createElement('div');
         d.className = 'fx-bsod';
-        d.innerHTML = '<div class="fx-bsod-in"><div class="fx-bsod-face">:(</div><p>Ton écran a rencontré un problème et doit redémarrer.</p><p class="fx-bsod-pct">0% terminé</p><p class="fx-bsod-small">Code d\'arrêt : DEV_A_TROLLE_TOUT_LE_MONDE<br>(clique pour fermer)</p></div>';
+        d.innerHTML = '<div class="fx-bsod-in"><div class="fx-bsod-face">:(</div><p>Ton écran a rencontré un problème et doit redémarrer.</p><p class="fx-bsod-pct">0% terminé</p><p class="fx-bsod-small">Code d\'arrêt : ADMIN_A_TROLLE_TOUT_LE_MONDE<br>(clique pour fermer)</p></div>';
         document.body.appendChild(d);
         const pct = d.querySelector('.fx-bsod-pct');
         let n = 0;
@@ -1114,15 +2223,37 @@ function ecouterEffets() {
     }, e => console.error("Erreur d'écoute des effets:", e));
 }
 
-// ---------- Panneau troll (bouton, compte Dev uniquement) ----------
+// ---------- Onglets des panneaux (admin / troll) ----------
+// Les boutons .tab-btn[data-tab] affichent le .tab-pane[data-pane] du même nom ; renvoie la fonction de sélection
+function initOnglets(modal) {
+    const boutons = Array.from(modal.querySelectorAll('.tab-btn'));
+    const panneaux = Array.from(modal.querySelectorAll('.tab-pane'));
+    const choisir = (nom) => {
+        boutons.forEach(b => {
+            const actif = b.dataset.tab === nom;
+            b.classList.toggle('active', actif);
+            b.setAttribute('aria-selected', actif ? 'true' : 'false');
+        });
+        panneaux.forEach(p => { p.hidden = p.dataset.pane !== nom; });
+        modal.dataset.tab = nom;
+    };
+    boutons.forEach(b => b.addEventListener('click', () => choisir(b.dataset.tab)));
+    return choisir;
+}
+
+// ---------- Panneau troll (bouton, réservé aux admins) ----------
 let trollOuvert = false;
 let trollSignature = '';
+let trollFiltre = '';
 const trollSaisies = {};   // texte en cours de frappe par pseudo (conservé si la liste se redessine)
 
 function ouvrirTroll() {
-    if (!estSuperAdmin()) return;
+    if (!estAdmin()) return;
     trollOuvert = true;
     trollSignature = '';
+    trollFiltre = '';
+    const recherche = document.getElementById('trollSearch');
+    if (recherche) recherche.value = '';
     document.getElementById('trollModal').style.display = 'flex';
     redessinerTroll();
 }
@@ -1133,7 +2264,8 @@ function fermerTroll() {
 }
 
 async function appliquerSurnom(pseudo, surnom) {
-    if (!estSuperAdmin() || pseudo === SUPER_ADMIN) return;
+    // Dev est intouchable ; on ne se renomme pas soi-même
+    if (!estAdmin() || pseudo === SUPER_ADMIN || pseudo === currentUsername) return;
     const nom = surnom.replace(/\s+/g, ' ').trim().slice(0, SURNOM_MAX);
     try {
         if (nom) {
@@ -1151,31 +2283,42 @@ async function appliquerSurnom(pseudo, surnom) {
 }
 
 function redessinerTroll() {
-    if (!trollOuvert || !estSuperAdmin()) return;
-    const comptes = Object.keys(usersMap).filter(p => p !== SUPER_ADMIN).sort((a, b) => a.localeCompare(b));
-    // La liste ne se redessine que si les comptes ou leurs surnoms changent (pas à chaque signe de vie)
-    const signature = comptes.map(p => p + '=' + (usersMap[p].surnom || '')).join('|');
+    if (!trollOuvert || !estAdmin()) return;
+    const comptes = Object.keys(usersMap).filter(p => p !== currentUsername).sort((a, b) => a.localeCompare(b));
+    const surnommables = comptes.filter(p => p !== SUPER_ADMIN);
+    const nbSurnoms = Object.keys(usersMap).filter(p => usersMap[p].surnom).length;
+    const f = trollFiltre.trim().toLowerCase();
+    // La liste ne se redessine que si les comptes, leurs surnoms/couleurs ou le filtre changent (pas à chaque signe de vie)
+    const signature = [currentUsername, f, nbSurnoms].concat(comptes.map(p => p + '=' + (usersMap[p].surnom || '') + '=' + couleurUser(p))).join('|');
     if (signature === trollSignature) return;
     trollSignature = signature;
+
+    document.getElementById('trollCountNicks').textContent = String(nbSurnoms);
 
     // Sélecteur de cible (une personne ou tout le monde) : on garde le choix en cours
     const sel = document.getElementById('trollTarget');
     const choix = sel.value;
-    sel.innerHTML = "";
-    const ajouterOption = (val, label) => { const o = document.createElement('option'); o.value = val; o.textContent = label; sel.appendChild(o); };
+    const options = document.createDocumentFragment();
+    const ajouterOption = (val, label) => { const o = document.createElement('option'); o.value = val; o.textContent = label; options.appendChild(o); };
     ajouterOption("", "Tout le monde");
-    ajouterOption(SUPER_ADMIN, "Moi (pour tester)");
+    ajouterOption(currentUsername, "Moi (pour tester)");
     comptes.forEach(p => ajouterOption(p, nomAffiche(p) !== p ? `${p} (${nomAffiche(p)})` : p));
-    sel.value = [...sel.options].some(o => o.value === choix) ? choix : "";
+    sel.replaceChildren(options);
+    sel.value = Array.from(sel.options).some(o => o.value === choix) ? choix : "";
 
+    // Liste des surnoms (filtrable)
     const box = document.getElementById('trollNicks');
     box.querySelectorAll('.troll-input').forEach(i => { trollSaisies[i.dataset.pseudo] = i.value; });
-    box.innerHTML = "";
-    if (!comptes.length) { box.innerHTML = '<p class="admin-empty">Aucun autre compte pour le moment.</p>'; return; }
-    comptes.forEach(p => {
+    const visibles = f ? surnommables.filter(p => p.toLowerCase().includes(f) || nomAffiche(p).toLowerCase().includes(f)) : surnommables;
+    if (!visibles.length) {
+        box.innerHTML = `<p class="admin-empty">${surnommables.length ? "Aucun résultat." : "Aucun autre compte pour le moment."}</p>`;
+        return;
+    }
+    const frag = document.createDocumentFragment();
+    visibles.forEach(p => {
         const row = document.createElement('div');
         row.className = 'admin-row troll-nick-row';
-        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span></div><div class="troll-line"><input type="text" class="troll-input" maxlength="${SURNOM_MAX}" autocomplete="off"><button type="button" class="admin-btn" data-act="set">Appliquer</button><button type="button" class="admin-btn danger" data-act="reset">Reset</button></div>`;
+        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(p)}</span></div><div class="troll-line"><input type="text" class="troll-input" maxlength="${SURNOM_MAX}" autocomplete="off" aria-label="Nouveau nom pour ${escapeHtml(p)}"><button type="button" class="admin-btn" data-act="set">Appliquer</button><button type="button" class="admin-btn danger" data-act="reset">Reset</button></div>`;
         const input = row.querySelector('.troll-input');
         input.dataset.pseudo = p;
         input.placeholder = usersMap[p].surnom ? usersMap[p].surnom : "Nouveau nom...";
@@ -1183,22 +2326,32 @@ function redessinerTroll() {
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); appliquerSurnom(p, input.value); } });
         row.querySelector('[data-act="set"]').addEventListener('click', () => appliquerSurnom(p, input.value));
         row.querySelector('[data-act="reset"]').addEventListener('click', () => { input.value = ""; appliquerSurnom(p, ""); });
-        box.appendChild(row);
+        frag.appendChild(row);
     });
+    box.replaceChildren(frag);
 }
 
 function cibleTroll() { const sel = document.getElementById('trollTarget'); return sel ? sel.value : ''; }
 function notifierCible() { const c = cibleTroll(); if (c) afficherNotification(`Effet envoyé à ${c}`); }
+function flashTuile(b) { b.classList.add('sent'); setTimeout(() => b.classList.remove('sent'), 700); }
 
 (function initTroll() {
     const modal = document.getElementById('trollModal');
+    initOnglets(modal)('effects');
+
     const emojiInput = document.getElementById('trollEmojiInput');
     const envoyerEmoji = async () => {
-        if (!estSuperAdmin()) return;
+        if (!estAdmin()) return;
         try { await lancerEffet('emoji', emojiInput.value.trim() || '🍕', cibleTroll()); notifierCible(); }
         catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
     };
     document.getElementById('trollEmojiBtn').addEventListener('click', envoyerEmoji);
+    const pickBtn = document.getElementById('trollEmojiPickBtn');
+    if (pickBtn) pickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (panneauEmojis && panneauEmojis._ancre === pickBtn) fermerSelecteurEmojis();
+        else ouvrirSelecteurEmojis(pickBtn, (emoji) => { emojiInput.value = emoji; });
+    });
     emojiInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); envoyerEmoji(); } });
     document.getElementById('trollBtn').addEventListener('click', ouvrirTroll);
     document.getElementById('trollCloseBtn').addEventListener('click', fermerTroll);
@@ -1206,22 +2359,25 @@ function notifierCible() { const c = cibleTroll(); if (c) afficherNotification(`
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerTroll(); });
 
     modal.querySelectorAll('[data-fx]').forEach(b => b.addEventListener('click', async () => {
-        if (!estSuperAdmin()) return;
-        try { await lancerEffet(b.dataset.fx, '', cibleTroll()); notifierCible(); } catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
+        if (!estAdmin()) return;
+        try { await lancerEffet(b.dataset.fx, '', cibleTroll()); flashTuile(b); notifierCible(); } catch (e) { console.error(e); afficherNotification("Effet impossible, réessaie"); }
     }));
 
     const banInput = document.getElementById('trollBannerInput');
     const envoyerBanniere = async () => {
         const t = banInput.value.trim();
-        if (!estSuperAdmin() || !t) return;
+        if (!estAdmin() || !t) return;
         try { await lancerEffet('banner', t.slice(0, 120), cibleTroll()); notifierCible(); banInput.value = ""; }
         catch (e) { console.error(e); afficherNotification("Bannière impossible, réessaie"); }
     };
     document.getElementById('trollBannerBtn').addEventListener('click', envoyerBanniere);
     banInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); envoyerBanniere(); } });
 
+    const recherche = document.getElementById('trollSearch');
+    recherche.addEventListener('input', () => { trollFiltre = recherche.value; trollSignature = ''; redessinerTroll(); });
+
     document.getElementById('trollResetAllBtn').addEventListener('click', async () => {
-        if (!estSuperAdmin()) return;
+        if (!estAdmin()) return;
         const cibles = Object.keys(usersMap).filter(p => usersMap[p].surnom);
         if (!cibles.length) { afficherNotification("Aucun surnom à retirer"); return; }
         if (!(await confirmer({ titre: "Réinitialiser les surnoms", message: `${cibles.length} surnom${cibles.length > 1 ? 's' : ''} seront retirés pour tout le monde.`, bouton: "Réinitialiser", danger: true }))) return;
@@ -1235,6 +2391,7 @@ function initChat() {
     const chatBox = document.getElementById('chatBox');
     const chatForm = document.getElementById('chatForm');
     const userInput = document.getElementById('userInput');
+    initReponseEtMentions(userInput);
 
     chatForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1243,8 +2400,8 @@ function initChat() {
 
         if (estMuet()) { afficherNotification(banniGeneral() ? "Tu es banni du chat général" : "Tu as été rendu muet ici"); return; }
 
-        // Commandes troll : réservées au compte Dev (pour les autres, le texte part comme un message normal)
-        if (estSuperAdmin() && txt.startsWith('/') && await commandeTroll(txt)) {
+        // Commandes troll : réservées aux admins (pour les autres, le texte part comme un message normal)
+        if (estAdmin() && txt.startsWith('/') && await commandeTroll(txt)) {
             userInput.value = "";
             return;
         }
@@ -1286,9 +2443,60 @@ function initChat() {
         await scope.messages.add({
             text: txt,
             sender: currentUsername,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            ...champsSupplementaires(txt)
         });
+        annulerReponse();
         userInput.value = "";
+    });
+
+    // Envoi d'une image / d'un GIF (bouton, Ctrl+V ou glisser-déposer) ; le texte déjà tapé sert de légende
+    let envoiImageEnCours = false;
+    async function envoyerImage(file) {
+        if (!file || envoiImageEnCours) return;
+        if (estMuet()) { afficherNotification(banniGeneral() ? "Tu es banni du chat général" : "Tu as été rendu muet ici"); return; }
+        envoiImageEnCours = true;
+        const bouton = document.getElementById('attachBtn');
+        bouton.disabled = true;
+        try {
+            const image = await preparerImage(file);
+            await scope.messages.add({
+                text: userInput.value.trim().slice(0, 500),
+                image,
+                sender: currentUsername,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                ...champsSupplementaires(userInput.value.trim().slice(0, 500))
+            });
+            annulerReponse();
+            userInput.value = "";
+        } catch (e) {
+            console.error("Erreur d'envoi d'image :", e);
+            afficherNotification(e && e.message && !/firestore|permission/i.test(e.message) ? e.message : "Envoi impossible, réessaie");
+        } finally {
+            envoiImageEnCours = false;
+            bouton.disabled = false;
+        }
+    }
+    const fichierImage = (liste) => Array.from(liste || []).find(f => f.type && f.type.startsWith('image/'));
+    const inputImage = document.getElementById('chatImageInput');
+    document.getElementById('attachBtn').addEventListener('click', () => inputImage.click());
+    const emojiBtn = document.getElementById('emojiBtn');
+    if (emojiBtn) emojiBtn.addEventListener('click', (e) => { e.stopPropagation(); if (panneauEmojis && panneauEmojis._ancre === emojiBtn) fermerSelecteurEmojis(); else ouvrirSelecteurEmojis(emojiBtn, insererEmojiDansSaisie); });
+    inputImage.addEventListener('change', () => { const f = inputImage.files[0]; inputImage.value = ''; envoyerImage(f); });
+    userInput.addEventListener('paste', (e) => {
+        const f = fichierImage(e.clipboardData && e.clipboardData.files);
+        if (f) { e.preventDefault(); envoyerImage(f); }
+    });
+    const zoneChat = document.querySelector('.chat-container');
+    zoneChat.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); zoneChat.classList.add('drop'); }
+    });
+    zoneChat.addEventListener('dragleave', (e) => { if (!zoneChat.contains(e.relatedTarget)) zoneChat.classList.remove('drop'); });
+    zoneChat.addEventListener('drop', (e) => {
+        e.preventDefault();
+        zoneChat.classList.remove('drop');
+        const f = fichierImage(e.dataTransfer && e.dataTransfer.files);
+        if (f) envoyerImage(f);
     });
 
     ecouterChat();
@@ -1299,11 +2507,18 @@ function ecouterChat() {
     if (unsubChat) unsubChat();
     cachedMessages = [];
     renderMessages();
+    annulerReponse();
+    let premierChargement = true;
     unsubChat = scope.messages.orderBy("createdAt", "asc").onSnapshot(snap => {
         cachedMessages = snap.docs.map(d => ({ ...d.data(), _id: d.id }));
         renderMessages();
-        const chatBox = document.getElementById('chatBox');
-        chatBox.scrollTop = chatBox.scrollHeight;
+        const nouveaux = snap.docChanges().filter(ch => ch.type === 'added');
+        if (premierChargement || nouveaux.length) {
+            const chatBox = document.getElementById('chatBox');
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+        if (!premierChargement) notifierMentions(nouveaux.map(ch => ch.doc.data()));
+        premierChargement = false;
     });
 }
 
@@ -1612,6 +2827,726 @@ document.getElementById('leaveLobbyBtn').addEventListener('click', () => {
     }));
 })();
 
+// ---------- Liste des lobbies (bouton « Lobbies » de la barre de navigation) ----------
+// Tout le monde voit la liste ; il faut le mot de passe pour entrer, sauf si on est déjà
+// membre du lobby ou admin. Le mot de passe (hash) n'est jamais gardé en mémoire ici :
+// il est relu uniquement au moment de la tentative d'entrée.
+(function initListeLobbies() {
+    const openBtn = document.getElementById('lobbyListBtn');
+    const modal = document.getElementById('lobbyListModal');
+    if (!openBtn || !modal) return;
+    const closeBtn = document.getElementById('lobbyListCloseBtn');
+    const searchInput = document.getElementById('lobbyListSearch');
+    const listEl = document.getElementById('lobbyListItems');
+    const countEl = document.getElementById('lobbyListCount');
+
+    let unsub = null, ouvert = false;
+    let lobbies = [];          // { id, name, owner, nb, membre, banni }
+    let ligneOuverte = null;   // id du lobby dont le champ mot de passe est affiché
+    let mdpSaisi = '';
+    const erreurs = {};        // id -> message d'erreur
+    const enCours = new Set(); // id en cours de connexion
+
+    function fermer() {
+        ouvert = false;
+        if (unsub) { unsub(); unsub = null; }
+        modal.style.display = 'none';
+    }
+    function ouvrir() {
+        ouvert = true;
+        ligneOuverte = null; mdpSaisi = '';
+        Object.keys(erreurs).forEach(k => delete erreurs[k]);
+        searchInput.value = '';
+        listEl.innerHTML = '<div class="lb-empty">Chargement…</div>';
+        countEl.textContent = '';
+        modal.style.display = 'flex';
+        searchInput.focus();
+        if (unsub) unsub();
+        unsub = db.collection('lobbies').onSnapshot(snap => {
+            lobbies = snap.docs.map(d => {
+                const x = d.data();
+                const membres = Array.isArray(x.members) ? x.members : [];
+                return {
+                    id: d.id,
+                    name: x.name || '(sans nom)',
+                    owner: x.owner || '',
+                    nb: membres.length,
+                    membre: membres.includes(currentUsername),
+                    banni: Array.isArray(x.banned) && x.banned.includes(currentUsername)
+                };
+            }).sort((a, b) => a.name.localeCompare(b.name));
+            dessiner();
+        }, e => {
+            console.error('Erreur de lecture des lobbies :', e);
+            listEl.innerHTML = '<div class="lb-empty">Impossible de charger la liste des lobbies.</div>';
+        });
+    }
+
+    function dessiner() {
+        if (!ouvert) return;
+        const q = sansAccents(searchInput.value.trim());
+        const visibles = lobbies.filter(l => !q || sansAccents(l.name).includes(q) || sansAccents(nomAffiche(l.owner)).includes(q));
+        countEl.textContent = lobbies.length ? `${visibles.length} / ${lobbies.length}` : '';
+        listEl.innerHTML = '';
+        if (!visibles.length) {
+            const v = document.createElement('div');
+            v.className = 'lb-empty';
+            v.textContent = lobbies.length ? 'Aucun lobby ne correspond à ta recherche.' : "Aucun lobby pour l'instant. Crée le premier !";
+            listEl.appendChild(v);
+            return;
+        }
+        let champAFocus = null;
+        visibles.forEach(l => {
+            const libre = estAdmin() || l.membre;   // entre sans mot de passe
+            const actuel = scope.id === l.id;
+            const ligne = document.createElement('div');
+            ligne.className = 'lb-row' + (actuel ? ' current' : '');
+
+            const info = document.createElement('div');
+            info.className = 'lb-info';
+            const nom = document.createElement('div');
+            nom.className = 'lb-name';
+            nom.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+            const nomTxt = document.createElement('span');
+            nomTxt.textContent = l.name;
+            nom.appendChild(nomTxt);
+            const meta = document.createElement('div');
+            meta.className = 'lb-meta';
+            meta.textContent = `par ${nomAffiche(l.owner) || 'inconnu'} · ${l.nb} membre${l.nb > 1 ? 's' : ''}`;
+            info.appendChild(nom); info.appendChild(meta);
+
+            const actions = document.createElement('div');
+            actions.className = 'lb-actions';
+            if (l.membre) { const t = document.createElement('em'); t.className = 'lb-tag'; t.textContent = 'membre'; actions.appendChild(t); }
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'lb-btn';
+            if (actuel) { btn.textContent = 'Ici'; btn.disabled = true; }
+            else if (l.banni && !estAdmin()) { btn.textContent = 'Banni'; btn.disabled = true; }
+            else if (libre) { btn.textContent = l.membre ? 'Ouvrir' : 'Entrer'; btn.addEventListener('click', () => entrer(l, '')); }
+            else {
+                btn.textContent = ligneOuverte === l.id ? 'Annuler' : 'Rejoindre';
+                btn.addEventListener('click', () => {
+                    ligneOuverte = ligneOuverte === l.id ? null : l.id;
+                    mdpSaisi = '';
+                    delete erreurs[l.id];
+                    dessiner();
+                });
+            }
+            if (enCours.has(l.id)) btn.disabled = true;
+            actions.appendChild(btn);
+            ligne.appendChild(info); ligne.appendChild(actions);
+
+            // Champ mot de passe sous la ligne
+            if (!libre && ligneOuverte === l.id && !actuel) {
+                const zone = document.createElement('div');
+                zone.className = 'lb-pwd';
+                const champ = document.createElement('input');
+                champ.type = 'password';
+                champ.placeholder = 'Mot de passe du lobby';
+                champ.autocomplete = 'off';
+                champ.value = mdpSaisi;
+                champ.setAttribute('aria-label', 'Mot de passe du lobby ' + l.name);
+                champ.addEventListener('input', () => { mdpSaisi = champ.value; });
+                champ.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); entrer(l, champ.value); } });
+                const go = document.createElement('button');
+                go.type = 'button';
+                go.className = 'lb-btn lb-go';
+                go.textContent = 'Entrer';
+                go.disabled = enCours.has(l.id);
+                go.addEventListener('click', () => entrer(l, champ.value));
+                zone.appendChild(champ); zone.appendChild(go);
+                ligne.appendChild(zone);
+                if (erreurs[l.id]) {
+                    const er = document.createElement('div');
+                    er.className = 'lb-error';
+                    er.textContent = erreurs[l.id];
+                    ligne.appendChild(er);
+                }
+                champAFocus = champ;
+            }
+            listEl.appendChild(ligne);
+        });
+        if (champAFocus) champAFocus.focus({ preventScroll: true });
+    }
+
+    async function entrer(l, mdp) {
+        if (enCours.has(l.id)) return;
+        const admin = estAdmin();
+        if (!admin && !l.membre && !String(mdp).trim()) { erreurs[l.id] = 'Saisis le mot de passe.'; dessiner(); return; }
+        enCours.add(l.id); delete erreurs[l.id]; dessiner();
+        try {
+            const ref = db.collection('lobbies').doc(l.id);
+            const snap = await ref.get();
+            if (!snap.exists) { erreurs[l.id] = "Ce lobby n'existe plus."; return; }
+            const x = snap.data();
+            const membre = Array.isArray(x.members) && x.members.includes(currentUsername);
+            if (!admin && Array.isArray(x.banned) && x.banned.includes(currentUsername)) { erreurs[l.id] = 'Tu as été banni de ce lobby.'; return; }
+            if (!admin && !membre) {
+                if (!(await mdpCorrect(x.Mdp, String(mdp).trim()))) { erreurs[l.id] = 'Mot de passe incorrect.'; return; }
+                await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(currentUsername) });
+            }
+            fermer();
+            changerScope(scopeLobby(snap.id, x.name));
+            afficherNotification(`Tu as rejoint le lobby "${x.name}"`);
+        } catch (e) {
+            console.error('Erreur pour rejoindre le lobby :', e);
+            erreurs[l.id] = 'Impossible de rejoindre le lobby. Réessaie plus tard.';
+        } finally {
+            enCours.delete(l.id);
+            if (ouvert) dessiner();
+        }
+    }
+
+    openBtn.addEventListener('click', ouvrir);
+    closeBtn.addEventListener('click', fermer);
+    modal.addEventListener('mousedown', (e) => { if (e.target === modal) fermer(); });
+    searchInput.addEventListener('input', dessiner);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ouvert) fermer(); });
+})();
+
+// ---------- Styles de bulle (débloqués par paliers dans le Clicker) ----------
+// Données sur le document de l'utilisateur :
+//   bubble          : style choisi (id ci-dessous)
+//   bubblesUnlocked : styles débloqués (ids)
+// Le style choisi est vu par tout le monde (comme la couleur).
+// Toujours triée par seuil croissant (la barre de progression s'appuie sur cet ordre).
+const BULLES = [
+    { id: 'classique', nom: 'Classique',   desc: 'Le style de base.',                       seuil: 0 },
+    { id: 'arrondie',  nom: 'Arrondie',    desc: 'Des coins tout ronds.',                   seuil: 100 },
+    { id: 'ombre',     nom: 'Ombre portée', desc: 'Une ombre franche, façon affiche.',      seuil: 300 },
+    { id: 'neon',      nom: 'Néon',        desc: 'Un halo lumineux à ta couleur.',          seuil: 1000 },
+    { id: 'pointille', nom: 'Pointillé',   desc: 'Un contour en pointillés, à découper.',   seuil: 3000 },
+    { id: 'degrade',   nom: 'Dégradé',     desc: 'Un fondu de ta couleur.',                 seuil: 10000 },
+    { id: 'pixel',     nom: 'Pixel',       desc: 'Des angles crantés, esprit 8 bits.',      seuil: 30000 },
+    { id: 'terminal',  nom: 'Terminal',    desc: 'Façon console de développeur.',           seuil: 100000 },
+    { id: 'aurore',    nom: 'Aurore',      desc: 'Un dégradé qui ondule doucement.',        seuil: 300000 },
+    { id: 'verre',     nom: 'Verre',       desc: 'Translucide, bordé de ta couleur.',       seuil: 1000000 },
+    { id: 'matrix',    nom: 'Matrix',      desc: 'Du code vert qui défile sur fond noir.',  seuil: 3000000 },
+    { id: 'arcenciel', nom: 'Arc-en-ciel', desc: 'Un contour animé aux mille couleurs.',    seuil: 10000000 },
+    { id: 'or',        nom: 'Or',          desc: 'Une feuille d’or qui scintille.',         seuil: 30000000 },
+    { id: 'cosmos',    nom: 'Cosmos',      desc: 'Un ciel étoilé à ta couleur.',            seuil: 100000000 }
+];
+
+// ---------- Badges (drops aléatoires dans le Clicker) ----------
+// Données sur le document de l'utilisateur :
+//   badges      : badges obtenus (ids)
+//   badgesShown : badge équipé, affiché à côté du pseudo et sur le profil (MAX_BADGES_AFFICHES au plus) : vu par tout le monde
+// Un tirage a lieu à chaque clic et chaque seconde de production. `taux` = chance qu'un tirage
+// donne un badge de cette rareté ; `bonus` = lignes (× lignes par clic) offertes en cas de doublon.
+const MAX_BADGES_AFFICHES = 1;   // un seul badge équipé à la fois
+const RARETES = {
+    commun:     { nom: 'Commun',     taux: 0.004,   bonus: 50 },
+    rare:       { nom: 'Rare',       taux: 0.001,   bonus: 200 },
+    epique:     { nom: 'Épique',     taux: 0.0002,  bonus: 1000 },
+    legendaire: { nom: 'Légendaire', taux: 0.00004, bonus: 5000 },
+    mythique:   { nom: 'Mythique',   taux: 0.00001, bonus: 25000 }
+};
+const ORDRE_RARETES = ['commun', 'rare', 'epique', 'legendaire', 'mythique'];
+const BADGES = [
+    { id: 'bug',        nom: 'Bug de prod',          emoji: '🐛', rarete: 'commun',     desc: 'Ça marchait sur ma machine.' },
+    { id: 'cafe',       nom: 'Café noir',            emoji: '☕', rarete: 'commun',     desc: 'Le carburant officiel du développeur.' },
+    { id: 'pointvirg',  nom: 'Point-virgule',        emoji: ';',  rarete: 'commun',     desc: 'Un seul oubli, trois heures perdues.' },
+    { id: 'canard',     nom: 'Canard en plastique',  emoji: '🦆', rarete: 'commun',     desc: 'Il écoute tes bugs sans juger.' },
+    { id: 'copiercoller', nom: 'Copier-coller',      emoji: '📋', rarete: 'rare',       desc: 'Trouvé sur un forum, ça tourne.' },
+    { id: 'nuit',       nom: 'Nuit blanche',         emoji: '🌙', rarete: 'rare',       desc: 'Encore un petit commit avant de dormir.' },
+    { id: 'pushforce',  nom: 'Push --force',         emoji: '🚀', rarete: 'rare',       desc: 'Personne ne saura ce qu’il y avait avant.' },
+    { id: 'ctrlz',      nom: 'Ctrl+Z',               emoji: '↩️', rarete: 'rare',       desc: 'Le meilleur ami du développeur.' },
+    { id: 'regex',      nom: 'Regex illisible',      emoji: '🧩', rarete: 'epique',     desc: 'Écrite un jour, incomprise le lendemain.' },
+    { id: 'sudo',       nom: 'sudo',                 emoji: '🔑', rarete: 'epique',     desc: 'Les pleins pouvoirs, en une commande.' },
+    { id: 'premiercoup', nom: 'Du premier coup',     emoji: '✅', rarete: 'epique',     desc: 'Compilé sans une seule erreur.' },
+    { id: 'root',       nom: 'Accès root',           emoji: '👑', rarete: 'legendaire', desc: 'Le serveur t’appartient.' },
+    { id: 'licorne',    nom: 'Licorne',              emoji: '🦄', rarete: 'legendaire', desc: 'Une startup à un milliard dans ton Clicker.' },
+    { id: 'glitch',     nom: 'Glitch dans la matrice', emoji: '🌌', rarete: 'mythique', desc: 'Tu n’aurais pas dû voir ça.' }
+];
+function badgeParId(id) { return BADGES.find(b => b.id === id) || null; }
+function tauxTexte(rarete) { return '1 / ' + Math.round(1 / RARETES[rarete].taux).toLocaleString('fr-FR'); }
+
+// Tirage d'un badge (ou null) : on teste du plus rare au plus courant
+function tirerBadge() {
+    if (!currentUserDocId || !currentUsername) return null;
+    let r = Math.random(), cumul = 0;
+    for (let i = ORDRE_RARETES.length - 1; i >= 0; i--) {
+        const k = ORDRE_RARETES[i];
+        cumul += RARETES[k].taux;
+        if (r < cumul) {
+            const pool = BADGES.filter(b => b.rarete === k);
+            return pool[Math.floor(Math.random() * pool.length)];
+        }
+    }
+    return null;
+}
+// Badges possédés / affichés par un joueur (filtrés : ids inconnus ou non possédés ignorés)
+function badgesObtenus(pseudo) {
+    if (pseudo === SUPER_ADMIN) return BADGES.slice();   // le compte Dev a tous les badges d'office
+    const u = usersMap[pseudo];
+    if (!u || !Array.isArray(u.badges)) return [];
+    return BADGES.filter(b => u.badges.includes(b.id));
+}
+function badgesAffiches(pseudo) {
+    const u = usersMap[pseudo];
+    if (!u || !Array.isArray(u.badgesShown)) return [];
+    const ok = new Set(badgesObtenus(pseudo).map(b => b.id));
+    return u.badgesShown.filter((id, i, t) => ok.has(id) && t.indexOf(id) === i).map(badgeParId).filter(Boolean).slice(0, MAX_BADGES_AFFICHES);
+}
+// Pastilles des badges affichés (à côté du nom dans le chat et la liste des membres)
+function badgesHtml(pseudo) {
+    return badgesAffiches(pseudo).map(b =>
+        `<i class="badge-chip rar-${b.rarete}" title="${escapeHtml(b.nom + ' · ' + RARETES[b.rarete].nom)}">${escapeHtml(b.emoji)}</i>`
+    ).join('');
+}
+// Enregistre un badge gagné sur le compte. true = nouveau, false = doublon, null = impossible
+const badgesEnCours = new Set();
+async function obtenirBadge(b) {
+    if (!currentUserDocId || !b) return null;
+    if (badgesObtenus(currentUsername).some(x => x.id === b.id) || badgesEnCours.has(b.id)) return false;
+    badgesEnCours.add(b.id);
+    try {
+        await db.collection('users').doc(currentUserDocId).update({ badges: firebase.firestore.FieldValue.arrayUnion(b.id) });
+        const u = usersMap[currentUsername];
+        if (u) u.badges = (Array.isArray(u.badges) ? u.badges : []).concat(b.id);
+        celebrerDeblocage({ kicker: 'Badge obtenu !', emoji: b.emoji, nom: b.nom, sous: RARETES[b.rarete].nom + ' · ' + b.desc, rarete: b.rarete });
+        redessinerCompte();
+        return true;
+    } catch (e) {
+        badgesEnCours.delete(b.id);
+        console.error('Erreur de sauvegarde du badge :', e);
+        return null;
+    }
+}
+
+// ---------- Animation de déblocage (badges + décorations de bulle) ----------
+// Une carte plein écran avec pluie de confettis ; les déblocages simultanés sont mis en file d'attente.
+const fileCelebrations = [];
+let celebrationEnCours = false;
+function celebrerDeblocage(opts) {
+    fileCelebrations.push(opts);
+    if (!celebrationEnCours) celebrationSuivante();
+}
+function celebrationSuivante() {
+    const o = fileCelebrations.shift();
+    if (!o) { celebrationEnCours = false; return; }
+    celebrationEnCours = true;
+    const calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const ov = document.createElement('div');
+    ov.className = 'unlock-overlay' + (o.rarete ? ' rar-' + o.rarete : '') + (o.rarete === 'mythique' || o.rarete === 'legendaire' ? ' unlock-grand' : '');
+    ov.setAttribute('role', 'status');
+    const carte = document.createElement('div');
+    carte.className = 'unlock-card';
+    const kicker = document.createElement('div'); kicker.className = 'unlock-kicker'; kicker.textContent = o.kicker;
+    const visuel = document.createElement('div'); visuel.className = 'unlock-visual';
+    if (o.bulle) {
+        const m = document.createElement('div');
+        m.className = 'message unlock-bubble';
+        appliquerStyleBulle(m, couleurUser(currentUsername) || '#3b82f6', o.bulle);
+        m.innerHTML = '<div class="message-info"><b></b></div><div class="message-text">Salut ! 👋</div>';
+        m.querySelector('b').textContent = nomAffiche(currentUsername) || currentUsername;
+        visuel.appendChild(m);
+    } else {
+        const e = document.createElement('div'); e.className = 'unlock-emoji'; e.textContent = o.emoji; visuel.appendChild(e);
+    }
+    const nom = document.createElement('div'); nom.className = 'unlock-name'; nom.textContent = o.nom;
+    const sous = document.createElement('div'); sous.className = 'unlock-sub'; sous.textContent = o.sous || '';
+    carte.append(kicker, visuel, nom, sous);
+    ov.appendChild(carte);
+    if (!calme) {
+        const couleurs = o.rarete ? ['var(--rc)', '#fafafa', 'var(--rc)', '#fde68a'] : ['#3b82f6', '#a855f7', '#f59e0b', '#22c55e', '#ef4444', '#fafafa'];
+        const n = ov.classList.contains('unlock-grand') ? 70 : 44;
+        for (let i = 0; i < n; i++) {
+            const c = document.createElement('i');
+            c.className = 'unlock-confetti';
+            const ang = Math.random() * Math.PI * 2, dist = 120 + Math.random() * 220;
+            c.style.setProperty('--dx', Math.round(Math.cos(ang) * dist) + 'px');
+            c.style.setProperty('--dy', Math.round(Math.sin(ang) * dist - 60) + 'px');
+            c.style.setProperty('--rot', Math.round(Math.random() * 720 - 360) + 'deg');
+            c.style.setProperty('--cc', couleurs[i % couleurs.length]);
+            c.style.animationDelay = (Math.random() * 0.15) + 's';
+            carte.appendChild(c);
+        }
+    }
+    document.body.appendChild(ov);
+    let fini = false;
+    const fermer = () => {
+        if (fini) return; fini = true;
+        ov.classList.add('out');
+        setTimeout(() => { ov.remove(); celebrationSuivante(); }, 350);
+    };
+    ov.addEventListener('click', fermer);
+    setTimeout(fermer, 3600);
+}
+
+// Mélange deux couleurs #rrggbb (t = part de b, entre 0 et 1)
+function melangerHex(a, b, t) {
+    const pa = /^#?([0-9a-f]{6})$/i.exec(String(a)), pb = /^#?([0-9a-f]{6})$/i.exec(String(b));
+    if (!pa || !pb) return a;
+    const x = parseInt(pa[1], 16), y = parseInt(pb[1], 16);
+    const m = (s) => Math.round(((x >> s) & 255) * (1 - t) + ((y >> s) & 255) * t);
+    return '#' + [16, 8, 0].map(s => m(s).toString(16).padStart(2, '0')).join('');
+}
+
+// Style de bulle à afficher pour un auteur (null = classique). Il doit être débloqué.
+// Le compte Dev a toutes les décorations débloquées d'office
+function aToutesLesBulles(pseudo) { return pseudo === SUPER_ADMIN; }
+function styleBulleDe(pseudo) {
+    const u = usersMap[pseudo];
+    if (!u || !u.bubble || u.bubble === 'classique') return null;
+    if (!BULLES.some(b => b.id === u.bubble)) return null;
+    if (aToutesLesBulles(pseudo)) return u.bubble;
+    return Array.isArray(u.bubblesUnlocked) && u.bubblesUnlocked.includes(u.bubble) ? u.bubble : null;
+}
+function appliquerStyleBulle(div, couleur, styleId) {
+    div.style.setProperty('--ub', couleur);
+    const sombre = couleurTexte(couleur) === '#ffffff';
+    div.style.setProperty('--ub2', melangerHex(couleur, sombre ? '#000000' : '#ffffff', 0.4));
+    if (styleId && styleId !== 'classique') div.classList.add('msg-style-' + styleId);
+}
+
+// Progression du Clicker enregistrée sur cet appareil
+function totalClickerLocal() {
+    try {
+        const e = JSON.parse(localStorage.getItem('codecore_clicker_' + currentUsername) || 'null');
+        return e && Number.isFinite(e.total) ? e.total : 0;
+    } catch (err) { return 0; }
+}
+// ---------- Classement du Clicker ----------
+// Chaque joueur publie son total sur son document (champ clickerTotal) ; le classement
+// se lit directement dans usersMap, déjà synchronisé en temps réel.
+let dernierEnvoiScore = 0, dernierScoreEnvoye = -1;
+// opts.force : ignore le délai entre deux envois · opts.exact : autorise une baisse (remise à zéro)
+async function publierScoreClicker(total, opts) {
+    if (!currentUserDocId || !currentUsername) return;
+    opts = opts || {};
+    total = Math.floor(Math.max(0, Number(total) || 0));
+    const u = usersMap[currentUsername] || {};
+    const connu = dernierScoreEnvoye >= 0 ? dernierScoreEnvoye : (Number(u.clickerTotal) || 0);
+    if (opts.exact ? total === connu : total <= connu) return;
+    if (!opts.force && Date.now() - dernierEnvoiScore < 30000) return;
+    dernierEnvoiScore = Date.now();
+    dernierScoreEnvoye = total;
+    try {
+        await db.collection('users').doc(currentUserDocId).update({ clickerTotal: total });
+    } catch (e) {
+        dernierScoreEnvoye = -1;
+        console.error('Erreur de publication du score :', e);
+    }
+}
+// Meilleur score connu du joueur courant : compte (tous appareils) ou appareil actuel
+function scoreJoueur() {
+    const u = usersMap[currentUsername] || {};
+    return Math.max(Number(u.clickerTotal) || 0, totalClickerLocal());
+}
+// Liste triée { pseudo, total } ; monTotal = valeur en direct du Clicker pour le joueur courant
+function classementClicker(monTotal) {
+    const liste = Object.keys(usersMap).map(p => ({
+        pseudo: p,
+        total: p === currentUsername ? Math.max(Number(monTotal) || 0, Number(usersMap[p].clickerTotal) || 0) : (Number(usersMap[p].clickerTotal) || 0)
+    }));
+    if (currentUsername && !usersMap[currentUsername]) liste.push({ pseudo: currentUsername, total: Number(monTotal) || 0 });
+    return liste.filter(e => e.total >= 1)
+        .sort((a, b) => b.total - a.total || String(a.pseudo).localeCompare(String(b.pseudo)));
+}
+function rangClicker() {
+    const i = classementClicker(scoreJoueur()).findIndex(e => e.pseudo === currentUsername);
+    return i < 0 ? 0 : i + 1;
+}
+let redessinerClassementClicker = null;
+let redessinerProfil = null;
+
+// Styles débloqués : ceux du compte + ceux déjà atteints dans le Clicker
+function bullesDebloquees() {
+    if (aToutesLesBulles(currentUsername)) return new Set(BULLES.map(b => b.id));
+    const ids = new Set(['classique']);
+    const u = usersMap[currentUsername];
+    if (u && Array.isArray(u.bubblesUnlocked)) u.bubblesUnlocked.forEach(id => { if (BULLES.some(b => b.id === id)) ids.add(id); });
+    const total = totalClickerLocal();
+    BULLES.forEach(b => { if (total >= b.seuil) ids.add(b.id); });
+    return ids;
+}
+// Enregistre sur le compte les paliers atteints (appelé par le Clicker et par « Mon compte »)
+const bullesNotifiees = new Set();
+async function verifierPaliersBulles(totalActuel) {
+    if (!currentUserDocId || !currentUsername) return;
+    const u = usersMap[currentUsername] || {};
+    const deja = new Set(Array.isArray(u.bubblesUnlocked) ? u.bubblesUnlocked : []);
+    const total = Math.max(Number(totalActuel) || 0, totalClickerLocal());
+    const nouveaux = BULLES.filter(b => b.seuil > 0 && total >= b.seuil && !deja.has(b.id));
+    if (!nouveaux.length) return;
+    try {
+        await db.collection('users').doc(currentUserDocId).update({
+            bubblesUnlocked: firebase.firestore.FieldValue.arrayUnion(...nouveaux.map(b => b.id))
+        });
+        const inedits = nouveaux.filter(b => !bullesNotifiees.has(b.id));
+        inedits.forEach(b => bullesNotifiees.add(b.id));
+        inedits.forEach(b => celebrerDeblocage({ kicker: 'Décoration débloquée !', bulle: b.id, nom: 'Bulle « ' + b.nom + ' »', sous: b.desc }));
+    } catch (e) {
+        console.error('Erreur de sauvegarde des paliers :', e);
+    }
+}
+
+// ---------- Mon compte : choix du style de bulle ----------
+let dessinerCompte = null;
+function redessinerCompte() { if (dessinerCompte) dessinerCompte(); }
+(function initMonCompte() {
+    const openBtn = document.getElementById('accountBtn');
+    const modal = document.getElementById('accountModal');
+    if (!openBtn || !modal) return;
+    const closeBtn = document.getElementById('accountCloseBtn');
+    const nomEl = document.getElementById('accName');
+    const idEl = document.getElementById('accId');
+    const dotEl = document.getElementById('accDot');
+    const progEl = document.getElementById('accProgress');
+    const nextEl = document.getElementById('accNext');
+    const pctEl = document.getElementById('accPct');
+    const barEl = document.getElementById('accBarFill');
+    const countEl = document.getElementById('accCount');
+    const grid = document.getElementById('accBubbles');
+    const badgesGrid = document.getElementById('accBadges');
+    const badgesHelp = document.getElementById('accBadgesHelp');
+    const clickerLink = document.getElementById('accClickerLink');
+    let ouvert = false;
+
+    function fermer() { ouvert = false; modal.style.display = 'none'; }
+    async function ouvrir() {
+        ouvert = true;
+        modal.style.display = 'flex';
+        dessiner();
+        publierScoreClicker(totalClickerLocal(), { force: true });   // met le classement à jour
+        await verifierPaliersBulles();   // rattrape la progression déjà faite dans le Clicker
+        if (ouvert) dessiner();
+    }
+
+    async function choisir(b) {
+        if (!currentUserDocId) return;
+        if (!bullesDebloquees().has(b.id)) {
+            afficherNotification(`Débloque « ${b.nom} » dans le Clicker (${b.seuil.toLocaleString('fr-FR')} lignes)`);
+            return;
+        }
+        try {
+            await verifierPaliersBulles();
+            await db.collection('users').doc(currentUserDocId).update({ bubble: b.id });
+            if (usersMap[currentUsername]) usersMap[currentUsername].bubble = b.id;
+            afficherNotification(`Style « ${b.nom} » appliqué`);
+            if (ouvert) dessiner();
+        } catch (e) {
+            console.error('Erreur de changement de style :', e);
+            afficherNotification('Impossible de changer de style');
+        }
+    }
+
+    function dessiner() {
+        if (!ouvert) return;
+        const u = usersMap[currentUsername] || {};
+        const couleur = couleurUser(currentUsername);
+        const nom = nomAffiche(currentUsername);
+        nomEl.textContent = nom;
+        idEl.textContent = nom !== currentUsername ? '@' + currentUsername : '';
+        dotEl.style.background = couleur;
+        const total = scoreJoueur();
+        const rang = rangClicker();
+        progEl.textContent = Math.floor(total).toLocaleString('fr-FR') + ' lignes écrites dans le Clicker' + (rang ? ' · n°' + rang + ' au classement' : '');
+
+        // Barre de progression vers le prochain style de bulle
+        const P = BULLES.filter(b => b.seuil > 0);
+        const atteints = aToutesLesBulles(currentUsername) ? P.length : P.filter(b => total >= b.seuil).length;
+        const suivant = P[atteints];
+        if (suivant) {
+            const prec = atteints ? P[atteints - 1].seuil : 0;
+            const pct = Math.max(0, Math.min(100, (total - prec) / (suivant.seuil - prec) * 100));
+            nextEl.textContent = 'Prochain style : « ' + suivant.nom + ' » à ' + suivant.seuil.toLocaleString('fr-FR') + ' lignes';
+            pctEl.textContent = Math.floor(pct) + ' %';
+            barEl.style.width = pct + '%';
+        } else {
+            nextEl.textContent = aToutesLesBulles(currentUsername) ? 'Compte Dev : tous les styles de bulle sont débloqués.' : 'Tous les styles de bulle sont débloqués !';
+            pctEl.textContent = '100 %';
+            barEl.style.width = '100%';
+        }
+        countEl.textContent = atteints + ' / ' + P.length + ' styles à débloquer · ' + Math.max(0, P.length - atteints) + ' restant' + (P.length - atteints > 1 ? 's' : '');
+        const debloques = bullesDebloquees();
+        const actif = debloques.has(u.bubble) ? u.bubble : 'classique';
+        grid.innerHTML = '';
+        BULLES.forEach(b => {
+            const ok = debloques.has(b.id);
+            const carte = document.createElement('button');
+            carte.type = 'button';
+            carte.className = 'acc-card' + (b.id === actif ? ' active' : '') + (ok ? '' : ' locked');
+            carte.setAttribute('aria-pressed', b.id === actif ? 'true' : 'false');
+
+            const prev = document.createElement('div');
+            prev.className = 'acc-prev';
+            const msg = document.createElement('div');
+            msg.className = 'message received';
+            msg.style.background = couleur;
+            msg.style.borderColor = couleur;
+            msg.style.color = couleurTexte(couleur);
+            msg.innerHTML = `<div class="message-info"><b>${escapeHtml(nom)}</b> <div class="msg-meta"><span>12:00</span></div></div><div class="message-text">Salut, ça va ?</div>`;
+            appliquerStyleBulle(msg, couleur, b.id);
+            prev.appendChild(msg);
+
+            const bas = document.createElement('div');
+            bas.className = 'acc-card-foot';
+            const t = document.createElement('div');
+            t.className = 'acc-card-text';
+            const n = document.createElement('b');
+            n.textContent = b.nom;
+            const d = document.createElement('span');
+            d.textContent = b.desc;
+            t.appendChild(n); t.appendChild(d);
+            const etat = document.createElement('em');
+            etat.className = 'acc-state';
+            etat.textContent = b.id === actif ? 'Utilisé' : ok ? 'Choisir' : '🔒 ' + b.seuil.toLocaleString('fr-FR');
+            bas.appendChild(t); bas.appendChild(etat);
+
+            carte.appendChild(prev); carte.appendChild(bas);
+            carte.addEventListener('click', () => choisir(b));
+            grid.appendChild(carte);
+        });
+        dessinerBadges();
+    }
+
+    // Collection de badges : cliquer sur un badge obtenu l'affiche ou le retire du profil
+    function dessinerBadges() {
+        const obtenus = new Set(badgesObtenus(currentUsername).map(b => b.id));
+        const affiches = badgesAffiches(currentUsername).map(b => b.id);
+        badgesHelp.textContent = 'Obtenus : ' + obtenus.size + ' / ' + BADGES.length
+            + ' · Un seul badge peut être équipé à la fois : il s’affiche à côté de ton pseudo dans le chat et sur ton profil.'
+            + (aToutesLesBulles(currentUsername) ? ' Compte Dev : tous les badges sont débloqués.' : ' Les badges tombent au hasard quand tu joues au Clicker.');
+        badgesGrid.innerHTML = '';
+        const tries = BADGES.slice().sort((a, b) => ORDRE_RARETES.indexOf(a.rarete) - ORDRE_RARETES.indexOf(b.rarete));
+        tries.forEach(b => {
+            const ok = obtenus.has(b.id);
+            const on = affiches.includes(b.id);
+            const c = document.createElement('button');
+            c.type = 'button';
+            c.className = 'bdg-card rar-' + b.rarete + (ok ? '' : ' locked') + (on ? ' active' : '');
+            c.setAttribute('aria-pressed', on ? 'true' : 'false');
+            const ic = document.createElement('span'); ic.className = 'bdg-ic'; ic.textContent = ok ? b.emoji : '?';
+            const t = document.createElement('span'); t.className = 'bdg-text';
+            const n = document.createElement('b'); n.textContent = ok ? b.nom : '???';
+            const r = document.createElement('span'); r.className = 'bdg-rar'; r.textContent = RARETES[b.rarete].nom + ' · ' + tauxTexte(b.rarete);
+            const d = document.createElement('span'); d.className = 'bdg-desc'; d.textContent = ok ? b.desc : 'Pas encore obtenu.';
+            t.append(n, r, d);
+            const st = document.createElement('em'); st.className = 'acc-state'; st.textContent = on ? 'Équipé' : ok ? 'Équiper' : '🔒';
+            c.append(ic, t, st);
+            c.addEventListener('click', () => basculerBadge(b, ok, on));
+            badgesGrid.appendChild(c);
+        });
+    }
+    async function basculerBadge(b, ok, on) {
+        if (!currentUserDocId) return;
+        if (!ok) { afficherNotification('Badge à obtenir en jouant au Clicker'); return; }
+        let liste = badgesAffiches(currentUsername).map(x => x.id);
+        if (on) liste = liste.filter(id => id !== b.id);
+        else {
+            liste.push(b.id);
+            while (liste.length > MAX_BADGES_AFFICHES) liste.shift();   // équiper un badge remplace l'ancien
+        }
+        try {
+            await db.collection('users').doc(currentUserDocId).update({ badgesShown: liste });
+            if (usersMap[currentUsername]) usersMap[currentUsername].badgesShown = liste;
+            if (ouvert) dessiner();
+            if (typeof redessinerMembres === 'function') redessinerMembres();
+            renderMessages();
+        } catch (e) {
+            console.error("Erreur d'affichage du badge :", e);
+            afficherNotification('Impossible de changer de badge');
+        }
+    }
+    dessinerCompte = dessiner;
+
+    openBtn.addEventListener('click', ouvrir);
+    closeBtn.addEventListener('click', fermer);
+    modal.addEventListener('mousedown', (e) => { if (e.target === modal) fermer(); });
+    clickerLink.addEventListener('click', () => {
+        fermer();
+        const c = document.getElementById('clickerBtn');
+        if (c) c.click();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ouvert) fermer(); });
+})();
+
+// ---------- Profil public : style de bulle, score et badges affichés ----------
+(function initProfil() {
+    const modal = document.getElementById('profileModal');
+    if (!modal) return;
+    const nomEl = document.getElementById('profName');
+    const idEl = document.getElementById('profId');
+    const dotEl = document.getElementById('profDot');
+    const statsEl = document.getElementById('profStats');
+    const prevEl = document.getElementById('profPrev');
+    const badgesEl = document.getElementById('profBadges');
+    const editBtn = document.getElementById('profEditBtn');
+    let courant = null;
+
+    function fermer() { courant = null; modal.style.display = 'none'; }
+    function ouvrir(pseudo) {
+        if (!pseudo || !usersMap[pseudo]) return;
+        courant = pseudo;
+        modal.style.display = 'flex';
+        dessiner();
+    }
+    function dessiner() {
+        if (!courant) return;
+        const p = courant, u = usersMap[p] || {};
+        const couleur = couleurUser(p), nom = nomAffiche(p);
+        nomEl.textContent = nom;
+        idEl.textContent = nom !== p ? '@' + p : '';
+        dotEl.style.background = couleur;
+        editBtn.hidden = p !== currentUsername;
+
+        const score = p === currentUsername ? scoreJoueur() : (Number(u.clickerTotal) || 0);
+        const rang = classementClicker(p === currentUsername ? scoreJoueur() : 0).findIndex(e => e.pseudo === p) + 1;
+        const stats = [
+            ['Lignes écrites', Math.floor(score).toLocaleString('fr-FR')],
+            ['Classement', rang ? 'n°' + rang : '—'],
+            ['Badges', badgesObtenus(p).length + ' / ' + BADGES.length]
+        ];
+        statsEl.innerHTML = '';
+        stats.forEach(([k, v]) => {
+            const d = document.createElement('div'); d.className = 'prof-stat';
+            const a = document.createElement('b'); a.textContent = v;
+            const b = document.createElement('span'); b.textContent = k;
+            d.append(a, b); statsEl.appendChild(d);
+        });
+
+        prevEl.innerHTML = '';
+        const msg = document.createElement('div');
+        msg.className = 'message received';
+        msg.style.background = couleur; msg.style.borderColor = couleur; msg.style.color = couleurTexte(couleur);
+        msg.innerHTML = `<div class="message-info"><b>${escapeHtml(nom)}</b> <div class="msg-meta"><span>12:00</span></div></div><div class="message-text">Salut, ça va ?</div>`;
+        appliquerStyleBulle(msg, couleur, styleBulleDe(p));
+        prevEl.appendChild(msg);
+
+        badgesEl.innerHTML = '';
+        const liste = badgesAffiches(p);
+        if (!liste.length) {
+            const v = document.createElement('div'); v.className = 'ck-board-vide';
+            v.textContent = p === currentUsername ? "Tu n'as équipé aucun badge." : "Aucun badge équipé.";
+            badgesEl.appendChild(v);
+        }
+        liste.forEach(b => {
+            const c = document.createElement('div');
+            c.className = 'bdg-card rar-' + b.rarete + ' static';
+            const ic = document.createElement('span'); ic.className = 'bdg-ic'; ic.textContent = b.emoji;
+            const t = document.createElement('span'); t.className = 'bdg-text';
+            const n = document.createElement('b'); n.textContent = b.nom;
+            const r = document.createElement('span'); r.className = 'bdg-rar'; r.textContent = RARETES[b.rarete].nom;
+            const d = document.createElement('span'); d.className = 'bdg-desc'; d.textContent = b.desc;
+            t.append(n, r, d); c.append(ic, t); badgesEl.appendChild(c);
+        });
+    }
+    // Clic sur un membre ou sur le nom d'un auteur → profil
+    document.addEventListener('click', (e) => {
+        const cible = e.target.closest && e.target.closest('.user-item[data-pseudo], .msg-author[data-pseudo]');
+        if (cible) ouvrir(cible.dataset.pseudo);
+    });
+    document.getElementById('profileCloseBtn').addEventListener('click', fermer);
+    modal.addEventListener('mousedown', (e) => { if (e.target === modal) fermer(); });
+    editBtn.addEventListener('click', () => { fermer(); const b = document.getElementById('accountBtn'); if (b) b.click(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && courant) fermer(); });
+    redessinerProfil = () => { if (courant) dessiner(); };
+})();
+
 // ---------- Panneau admin (Dev partout, créateur dans son lobby) ----------
 function tsMillis(t) { return t ? (t.toMillis ? t.toMillis() : Number(t) || 0) : 0; }
 
@@ -1623,6 +3558,10 @@ function ecouterModerationGlobale() {
     }, e => console.error("Erreur d'écoute de la modération:", e));
 }
 
+let adminFiltre = '';
+let adminSignature = '';
+let adminChoisirOnglet = null;
+
 function fermerAdmin() {
     const modal = document.getElementById('adminModal');
     if (modal) modal.style.display = 'none';
@@ -1630,6 +3569,10 @@ function fermerAdmin() {
 
 function ouvrirAdmin() {
     if (!peutModerer()) return;
+    adminFiltre = '';
+    adminSignature = '';
+    const recherche = document.getElementById('adminSearch');
+    if (recherche) recherche.value = '';
     document.getElementById('adminModal').style.display = 'flex';
     redessinerAdmin();
 }
@@ -1758,112 +3701,121 @@ function redessinerAdmin() {
     const modal = document.getElementById('adminModal');
     if (!modal || modal.style.display === 'none' || !peutModerer()) return;
     if (scope.id && !lobbyData) return;
-    document.getElementById('adminTitle').innerText = scope.id ? "Admin · " + scope.name : "Admin · Chat général";
+    document.getElementById('adminTitle').textContent = scope.id ? "Admin · " + scope.name : "Admin · Chat général";
 
-    const creerBtn = (type, label, pseudo, danger) => {
+    // Onglets réservés : Lobbies (admins) et Admins (Dev) ; si l'onglet actif disparaît, retour sur Membres
+    const montrer = (id, visible) => { const el = document.getElementById(id); if (el) el.style.display = visible ? '' : 'none'; };
+    montrer('adminTabLobbies', estAdmin());
+    montrer('adminTabAdmins', estSuperAdmin());
+    const actif = modal.dataset.tab || 'members';
+    if ((actif === 'lobbies' && !estAdmin()) || (actif === 'admins' && !estSuperAdmin())) adminChoisirOnglet('members');
+
+    // 1) On prépare les données à afficher (léger)...
+    const f = adminFiltre.trim().toLowerCase();
+    const garde = (...noms) => !f || noms.some(n => String(n).toLowerCase().includes(f));
+    const muets = listeModeration('muted'), bloques = listeModeration('noCode'), bannisTous = listeModeration('banned');
+
+    // Chat général : tous les comptes ; lobby : ses membres. Jamais soi-même ni un compte admin.
+    const tous = scope.id ? (lobbyMembers || []) : Object.keys(usersMap).sort((a, b) => a.localeCompare(b));
+    const membresTous = tous.filter(p => p !== currentUsername && !estAdminPseudo(p));
+    const membres = membresTous.filter(p => garde(p, nomAffiche(p))).map(p => ({
+        p, nom: nomAffiche(p), c: couleurUser(p),
+        muet: muets.includes(p), bloque: bloques.includes(p),
+        banni: !scope.id && bannisTous.includes(p),
+        createur: !!(scope.id && lobbyData && p === lobbyData.owner)
+    }));
+    const bannis = bannisTous.filter(p => garde(p));
+
+    const lobbiesTous = estAdmin() ? lobbiesListe : [];
+    const lobbies = lobbiesTous.filter(l => garde(l.name, l.owner || '')).map(l => ({ id: l.id, name: l.name, nb: l.members.length, owner: l.owner || '', ici: scope.id === l.id }));
+
+    const comptesTous = estSuperAdmin() ? Object.keys(usersMap).filter(p => p !== SUPER_ADMIN) : [];
+    // les admins déjà nommés en premier, puis les autres par ordre alphabétique
+    comptesTous.sort((a, b) => (estAdminPseudo(b) - estAdminPseudo(a)) || a.localeCompare(b));
+    const comptes = comptesTous.filter(p => garde(p, nomAffiche(p))).map(p => ({ p, nom: nomAffiche(p), c: couleurUser(p), adm: estAdminPseudo(p) }));
+
+    const nombres = [membresTous.length, bannisTous.length, lobbiesTous.length, adminsExtra.length];
+    const set = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = String(n); };
+    set('adminCountMembers', nombres[0]); set('adminCountBanned', nombres[1]); set('adminCountLobbies', nombres[2]); set('adminCountAdmins', nombres[3]);
+
+    // 2) ...et on ne touche au DOM que si quelque chose a vraiment changé (les signes de vie ne redessinent plus tout)
+    const signature = JSON.stringify([scope.id, f, membres, bannis, lobbies, comptes, nombres]);
+    if (signature === adminSignature) return;
+    adminSignature = signature;
+
+    const creerBtn = (label, onClick, opts = {}) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'admin-btn' + (danger ? ' danger' : '');
+        b.className = 'admin-btn' + (opts.danger ? ' danger' : '') + (opts.on ? ' on' : '');
         b.textContent = label;
-        b.addEventListener('click', () => actionModeration(type, pseudo));
+        b.addEventListener('click', onClick);
         return b;
     };
-
-    // Chat général : tous les comptes ; lobby : ses membres. Jamais soi-même ni le compte admin.
-    const boxMembres = document.getElementById('adminMembers');
-    boxMembres.innerHTML = "";
-    const tous = scope.id ? (lobbyMembers || []) : Object.keys(usersMap).sort((a, b) => a.localeCompare(b));
-    const cibles = tous.filter(p => p !== currentUsername && !estAdminPseudo(p));
-    if (!cibles.length) boxMembres.innerHTML = '<p class="admin-empty">Aucun autre membre ici.</p>';
-    cibles.forEach(p => {
-        const muet = listeModeration('muted').includes(p);
-        const bloque = listeModeration('noCode').includes(p);
-        const banni = !scope.id && listeModeration('banned').includes(p);
+    const ligne = ({ nom, pseudo, couleur, tags = [] }, boutons) => {
         const row = document.createElement('div');
         row.className = 'admin-row';
-        row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(nomAffiche(p))}</span>${nomAffiche(p) !== p ? `<em class="admin-tag">pseudo : ${escapeHtml(p)}</em>` : ''}${scope.id && p === lobbyData.owner ? '<em class="admin-tag">créateur</em>' : ''}${banni ? '<em class="admin-tag">banni</em>' : ''}${muet ? '<em class="admin-tag">muet</em>' : ''}${bloque ? '<em class="admin-tag">code bloqué</em>' : ''}</div><div class="admin-actions"></div>`;
-        const actions = row.querySelector('.admin-actions');
-        actions.appendChild(creerBtn(muet ? 'unmute' : 'mute', muet ? 'Démuter' : 'Muet', p));
-        actions.appendChild(creerBtn(bloque ? 'allowcode' : 'nocode', bloque ? 'Autoriser le code' : 'Bloquer le code', p));
-        actions.appendChild(creerBtn('kick', scope.id ? 'Kick' : 'Déconnecter', p, true));
-        if (!banni) actions.appendChild(creerBtn('ban', 'Bannir', p, true));
-        boxMembres.appendChild(row);
-    });
-
-    // Lobbies : visible par Dev et les admins nommés, accès direct sans mot de passe
-    const secLobbies = document.getElementById('adminLobbiesSection');
-    if (secLobbies) {
-        secLobbies.style.display = estAdmin() ? '' : 'none';
-        if (estAdmin()) {
-            const boxLobbies = document.getElementById('adminLobbies');
-            boxLobbies.innerHTML = "";
-            if (!lobbiesListe.length) boxLobbies.innerHTML = '<p class="admin-empty">Aucun lobby pour le moment.</p>';
-            lobbiesListe.forEach(l => {
-                const ici = scope.id === l.id;
-                const row = document.createElement('div');
-                row.className = 'admin-row';
-                const nb = l.members.length;
-                row.innerHTML = `<div class="admin-user"><span class="admin-name">${escapeHtml(l.name)}</span><em class="admin-tag">${nb} membre${nb > 1 ? 's' : ''}</em>${l.owner ? `<em class="admin-tag">par ${escapeHtml(l.owner)}</em>` : ''}${ici ? '<em class="admin-tag">ici</em>' : ''}</div><div class="admin-actions"></div>`;
-                if (!ici) {
-                    const b = document.createElement('button');
-                    b.type = 'button';
-                    b.className = 'admin-btn';
-                    b.textContent = 'Rejoindre';
-                    b.addEventListener('click', () => rejoindreLobbyAdmin(l));
-                    row.querySelector('.admin-actions').appendChild(b);
-                }
-                boxLobbies.appendChild(row);
-            });
+        row.innerHTML = `<div class="admin-user">${couleur ? `<span class="color-dot" style="background:${escapeHtml(couleur)}"></span>` : ''}<span class="admin-name">${escapeHtml(nom)}</span>${pseudo && pseudo !== nom ? `<em class="admin-tag">@${escapeHtml(pseudo)}</em>` : ''}${tags.map(t => `<em class="admin-tag${t.warn ? ' warn' : ''}">${escapeHtml(t.txt)}</em>`).join('')}</div><div class="admin-actions"></div>`;
+        const zone = row.querySelector('.admin-actions');
+        boutons.forEach(b => zone.appendChild(b === 'sep' ? Object.assign(document.createElement('span'), { className: 'admin-sep' }) : b));
+        return row;
+    };
+    const remplir = (id, items, fabrique, videTotal, nbTotal) => {
+        const box = document.getElementById(id);
+        const frag = document.createDocumentFragment();
+        if (!items.length) {
+            const p = document.createElement('p');
+            p.className = 'admin-empty';
+            p.textContent = nbTotal && f ? "Aucun résultat." : videTotal;
+            frag.appendChild(p);
         }
-    }
+        items.forEach(it => frag.appendChild(fabrique(it)));
+        box.replaceChildren(frag);
+    };
 
-    // Administrateurs : visible uniquement par Dev (tous les comptes, quel que soit l'espace)
-    const secAdmins = document.getElementById('adminAdminsSection');
-    if (secAdmins) {
-        secAdmins.style.display = estSuperAdmin() ? '' : 'none';
-        if (estSuperAdmin()) {
-            const boxAdmins = document.getElementById('adminAdmins');
-            boxAdmins.innerHTML = "";
-            const comptes = Object.keys(usersMap).filter(p => p !== SUPER_ADMIN);
-            // les admins déjà nommés en premier, puis les autres par ordre alphabétique
-            comptes.sort((a, b) => (estAdminPseudo(b) - estAdminPseudo(a)) || a.localeCompare(b));
-            if (!comptes.length) boxAdmins.innerHTML = '<p class="admin-empty">Aucun autre compte pour le moment.</p>';
-            comptes.forEach(p => {
-                const adm = estAdminPseudo(p);
-                const row = document.createElement('div');
-                row.className = 'admin-row';
-                row.innerHTML = `<div class="admin-user"><span class="color-dot" style="background:${escapeHtml(couleurUser(p))}"></span><span class="admin-name">${escapeHtml(nomAffiche(p))}</span>${nomAffiche(p) !== p ? `<em class="admin-tag">pseudo : ${escapeHtml(p)}</em>` : ''}${adm ? '<em class="admin-tag">admin</em>' : ''}</div><div class="admin-actions"></div>`;
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.className = 'admin-btn' + (adm ? ' danger' : '');
-                b.textContent = adm ? 'Retirer admin' : 'Nommer admin';
-                b.addEventListener('click', () => basculerAdmin(p, !adm));
-                row.querySelector('.admin-actions').appendChild(b);
-                boxAdmins.appendChild(row);
-            });
-        }
-    }
+    remplir('adminMembers', membres, m => {
+        const tags = [];
+        if (m.createur) tags.push({ txt: 'créateur' });
+        if (m.banni) tags.push({ txt: 'banni', warn: true });
+        if (m.muet) tags.push({ txt: 'muet', warn: true });
+        if (m.bloque) tags.push({ txt: 'code bloqué', warn: true });
+        const boutons = [
+            creerBtn(m.muet ? 'Démuter' : 'Muet', () => actionModeration(m.muet ? 'unmute' : 'mute', m.p), { on: m.muet }),
+            creerBtn(m.bloque ? 'Autoriser le code' : 'Bloquer le code', () => actionModeration(m.bloque ? 'allowcode' : 'nocode', m.p), { on: m.bloque }),
+            'sep',
+            creerBtn(scope.id ? 'Kick' : 'Déconnecter', () => actionModeration('kick', m.p), { danger: true })
+        ];
+        if (!m.banni) boutons.push(creerBtn('Bannir', () => actionModeration('ban', m.p), { danger: true }));
+        return ligne({ nom: m.nom, pseudo: m.p, couleur: m.c, tags }, boutons);
+    }, "Aucun autre membre ici.", membresTous.length);
 
-    // Bannis
-    const boxBannis = document.getElementById('adminBanned');
-    boxBannis.innerHTML = "";
-    const bannis = listeModeration('banned');
-    if (!bannis.length) boxBannis.innerHTML = '<p class="admin-empty">Personne n\'est banni.</p>';
-    bannis.forEach(p => {
-        const row = document.createElement('div');
-        row.className = 'admin-row';
-        row.innerHTML = `<div class="admin-user"><span class="admin-name">${escapeHtml(p)}</span></div><div class="admin-actions"></div>`;
-        row.querySelector('.admin-actions').appendChild(creerBtn('unban', 'Débannir', p));
-        boxBannis.appendChild(row);
-    });
+    remplir('adminBanned', bannis, p => ligne({ nom: p }, [creerBtn('Débannir', () => actionModeration('unban', p))]), "Personne n'est banni.", bannisTous.length);
+
+    // Lobbies : visible par tous les admins, accès direct sans mot de passe
+    remplir('adminLobbies', lobbies, l => {
+        const tags = [{ txt: `${l.nb} membre${l.nb > 1 ? 's' : ''}` }];
+        if (l.owner) tags.push({ txt: `par ${l.owner}` });
+        if (l.ici) tags.push({ txt: 'ici' });
+        const lobby = lobbiesListe.find(x => x.id === l.id);
+        return ligne({ nom: l.name, tags }, l.ici || !lobby ? [] : [creerBtn('Rejoindre', () => rejoindreLobbyAdmin(lobby))]);
+    }, "Aucun lobby pour le moment.", lobbiesTous.length);
+
+    // Administrateurs : réservé à Dev (tous les comptes, quel que soit l'espace)
+    remplir('adminAdmins', comptes, c => ligne(
+        { nom: c.nom, pseudo: c.p, couleur: c.c, tags: c.adm ? [{ txt: 'admin' }] : [] },
+        [creerBtn(c.adm ? 'Retirer admin' : 'Nommer admin', () => basculerAdmin(c.p, !c.adm), { danger: c.adm })]
+    ), "Aucun autre compte pour le moment.", comptesTous.length);
 }
 
 (function initAdminPanel() {
     const modal = document.getElementById('adminModal');
+    adminChoisirOnglet = initOnglets(modal);
+    adminChoisirOnglet('members');
     document.getElementById('adminPanelBtn').addEventListener('click', ouvrirAdmin);
     document.getElementById('adminCloseBtn').addEventListener('click', fermerAdmin);
     modal.addEventListener('click', (e) => { if (e.target === modal) fermerAdmin(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerAdmin(); });
+    const recherche = document.getElementById('adminSearch');
+    recherche.addEventListener('input', () => { adminFiltre = recherche.value; redessinerAdmin(); });
 })();
 
 // ---------- Notifications : annonces de l'admin (Dev) visibles par tous ----------
