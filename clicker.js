@@ -438,9 +438,27 @@
         const n = skNoeuds[k.id];
         if (n) { n.classList.remove('achat'); void n.offsetWidth; n.classList.add('achat'); setTimeout(() => n.classList.remove('achat'), 800); }
     }
+    // Réservé aux admins : se donner des points de compétence (stockés dans la sauvegarde, donc synchronisés sur le compte)
+    function peutSeDonnerDesPoints() { try { return typeof estAdmin === 'function' && estAdmin(); } catch (e) { return false; } }
+    function donnerPoints() {
+        if (!etat || !peutSeDonnerDesPoints()) return;
+        const champ = document.getElementById('skAdminN');
+        const q = Math.floor(Number(champ.value));
+        if (!Number.isFinite(q) || q < 1) { champ.focus(); return; }
+        const n = Math.min(q, 1000000);
+        champ.value = n;
+        etat.points += n;
+        signatureArbre = '';
+        afficher();
+        majNoeuds();
+        sauvegarder(true);
+        if (typeof afficherNotification === 'function') afficherNotification('+' + n + ' point' + (n > 1 ? 's' : '') + ' de compétence (admin)');
+    }
     function ouvrirArbre() {
         if (!etat || !el.skModal) return;
         skOuvert = true;
+        const adm = document.getElementById('skAdmin');
+        if (adm) adm.hidden = !peutSeDonnerDesPoints();
         el.skModal.style.display = 'flex';
         signatureArbre = '';
         requestAnimationFrame(() => { ajusterVue(); majNoeuds(); });
@@ -662,6 +680,8 @@
         document.getElementById('skCloseBtn').addEventListener('click', fermerArbre);
         el.skModal.addEventListener('mousedown', (e) => { if (e.target === el.skModal) fermerArbre(); });
         brancherCarte();
+        document.getElementById('skAdminBtn').addEventListener('click', donnerPoints);
+        document.getElementById('skAdminN').addEventListener('keydown', (e) => { if (e.key === 'Enter') donnerPoints(); });
         el.prestigeBtn.addEventListener('click', () => {
             if (el.prestigeBtn.dataset.sur) { el.prestigeBtn.dataset.sur = ''; clearTimeout(delaiPrestige); faireUnPrestige(); return; }
             if (gainPrestige() <= 0) return;

@@ -2633,3 +2633,19 @@ button.bdg-card:not(.locked):active { transform: scale(0.98); }
     .ck-prestige-btn, .sk-detail > *, .sk-pts b, .dropdown-content, .tab-pane, .notif-badge { animation: none !important; }
     .nav-btn, .ck-up, .ck-rank, .bdg-card, .icon-btn, .sk-node { transition-duration: 0.01ms !important; }
 }
+
+/* Barre admin de l'arbre de compétences */
+.sk-admin[hidden] { display: none; }
+.sk-admin {
+    flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 18px;
+    border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 0.74rem; color: var(--muted);
+    animation: ui-rise 0.25s var(--ease-out) both;
+}
+.sk-admin-tag { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.16em; text-transform: uppercase; padding: 2px 8px; color: var(--bg); background: var(--fg); border-radius: 999px; }
+.sk-admin label { flex: 1; min-width: 160px; }
+.sk-admin input {
+    width: 96px; padding: 5px 8px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line-strong); border-radius: 4px; transition: border-color 0.2s, box-shadow 0.25s;
+}
+.sk-admin input:focus { border-color: var(--fg); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08); }
+@media (max-width: 640px) { .sk-admin { padding: 8px 12px; } .sk-admin input { min-height: 38px; } }

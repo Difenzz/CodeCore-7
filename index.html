@@ -494,6 +494,12 @@
                 <button id="skCloseBtn" class="icon-btn" type="button" aria-label="Fermer"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg></button>
             </div>
         </header>
+        <div class="sk-admin" id="skAdmin" hidden>
+            <span class="sk-admin-tag">Admin</span>
+            <label for="skAdminN">Se donner des points de compétence</label>
+            <input id="skAdminN" type="number" min="1" max="1000000" step="1" value="10" inputmode="numeric">
+            <button id="skAdminBtn" class="ck-reset" type="button">Ajouter</button>
+        </div>
         <div class="sk-viewport" id="skViewport">
             <div class="sk-world" id="skWorld"></div>
             <div class="sk-tools">
