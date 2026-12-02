@@ -1,6 +1,6 @@
 // ---------- CodeCORE Clicker ----------
 // Mini-jeu ouvert depuis le bouton « Clicker » de la barre de navigation.
-// La progression est sauvegardée sur l'appareil, séparément pour chaque pseudo.
+// La progression est sauvegardée sur l'appareil ET sur le compte (Firestore) : on la retrouve sur tous les appareils.
 (function () {
     'use strict';
 
@@ -31,18 +31,17 @@
         try { return (typeof currentUsername !== 'undefined' && currentUsername) ? String(currentUsername) : 'invite'; }
         catch (e) { return 'invite'; }
     }
-    function etatVide() { return { lignes: 0, total: 0, clics: 0, achats: {}, t: Date.now() }; }
+    function etatVide() { return { lignes: 0, total: 0, clics: 0, achats: {}, t: Date.now(), epoch: 0 }; }
 
-    function charger() {
-        cle = 'codecore_clicker_' + pseudo();
-        let e = null;
-        try { e = JSON.parse(localStorage.getItem(cle) || 'null'); } catch (err) { e = null; }
+    // Nettoie une sauvegarde brute (appareil ou cloud)
+    function normaliser(e) {
         const v = etatVide();
         if (e && typeof e === 'object') {
             v.lignes = Number.isFinite(e.lignes) ? Math.max(0, e.lignes) : 0;
             v.total = Number.isFinite(e.total) ? Math.max(0, e.total) : v.lignes;
             v.clics = Number.isFinite(e.clics) ? Math.max(0, e.clics) : 0;
             v.t = Number.isFinite(e.t) ? e.t : Date.now();
+            v.epoch = Number.isFinite(e.epoch) ? e.epoch : 0;
             AMELIORATIONS.forEach(a => {
                 const n = e.achats && Number.isFinite(e.achats[a.id]) ? Math.max(0, Math.floor(e.achats[a.id])) : 0;
                 if (n) v.achats[a.id] = n;
@@ -50,12 +49,33 @@
         }
         return v;
     }
-    function sauvegarder() {
+    // Appareil + compte : on garde la meilleure des deux
+    function charger() {
+        cle = 'codecore_clicker_' + pseudo();
+        let e = null;
+        try { e = JSON.parse(localStorage.getItem(cle) || 'null'); } catch (err) { e = null; }
+        const cloud = (typeof sauvegardeClickerCloud === 'function') ? sauvegardeClickerCloud() : null;
+        const b = (typeof meilleureSauvegarde === 'function') ? meilleureSauvegarde(e, cloud) : e;
+        return normaliser(b);
+    }
+    // Si une autre session a fait mieux pendant que le Clicker est ouvert, on la reprend
+    function synchroDepuisCloud() {
+        if (!etat || typeof sauvegardeClickerCloud !== 'function') return;
+        const cloud = sauvegardeClickerCloud();
+        if (cloud && meilleureSauvegarde(etat, cloud) === cloud) {
+            etat = normaliser(cloud);
+            el.info.textContent = 'Progression synchronisée depuis un autre appareil';
+            el.info.hidden = false;
+            afficher();
+        }
+    }
+    function sauvegarder(force) {
         if (!etat) return;
         etat.t = Date.now();
         try { localStorage.setItem(cle, JSON.stringify(etat)); } catch (e) { /* stockage indisponible */ }
         derniereSauvegarde = Date.now();
-        if (typeof publierScoreClicker === 'function') publierScoreClicker(etat.total);   // limité à 1 envoi / 30 s
+        if (typeof publierSauvegardeClicker === 'function') publierSauvegardeClicker(etat, { force: !!force });   // compte : limité à 1 envoi / 30 s
+        if (typeof publierScoreClicker === 'function') publierScoreClicker(etat.total);
     }
 
     function nb(id) { return etat.achats[id] || 0; }
@@ -262,7 +282,7 @@
             while (accumTirage >= 1) { accumTirage -= 1; tirageBadge(); }
         } else accumTirage = 0;
         afficher();
-        if (maintenant - derniereSauvegarde > 5000) sauvegarder();
+        if (maintenant - derniereSauvegarde > 5000) { synchroDepuisCloud(); sauvegarder(); }
     }
 
     function ouvrir() {
@@ -283,6 +303,7 @@
         tick = Date.now();
         derniereSauvegarde = Date.now();
         afficher();
+        if (typeof publierSauvegardeClicker === 'function') publierSauvegardeClicker(etat, { force: true });
         if (typeof publierScoreClicker === 'function') publierScoreClicker(etat.total, { force: true });
         clearInterval(minuteur);
         minuteur = setInterval(boucle, 100);
@@ -292,7 +313,7 @@
         if (!ouvert) return;
         ouvert = false;
         clearInterval(minuteur); minuteur = null;
-        sauvegarder();
+        sauvegarder(true);
         if (typeof publierScoreClicker === 'function') publierScoreClicker(etat.total, { force: true });
         el.modal.style.display = 'none';
     }
@@ -315,11 +336,16 @@
         modal.addEventListener('mousedown', (e) => { if (e.target === modal) fermer(); });
         el.tap.addEventListener('click', clic);
         el.reset.addEventListener('click', () => {
-            if (el.reset.dataset.sur) { etat = etatVide(); sauvegarder(); if (typeof publierScoreClicker === 'function') publierScoreClicker(0, { force: true, exact: true }); el.info.hidden = true; resetConfirme(false); afficher(); }
+            if (el.reset.dataset.sur) { etat = etatVide(); etat.epoch = Date.now(); sauvegarder(true); if (typeof publierScoreClicker === 'function') publierScoreClicker(0, { force: true, exact: true }); el.info.hidden = true; resetConfirme(false); afficher(); }
             else resetConfirme(true);
         });
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ouvert) { e.stopImmediatePropagation(); fermer(); } }, true);
-        window.addEventListener('beforeunload', () => { if (ouvert) sauvegarder(); });
+        window.addEventListener('beforeunload', () => { if (ouvert) sauvegarder(true); });
+        // sur téléphone, « beforeunload » est peu fiable : on pousse la progression dès que la page passe en arrière-plan
+        document.addEventListener('visibilitychange', () => {
+            if (!ouvert) return;
+            if (document.hidden) sauvegarder(true); else synchroDepuisCloud();
+        });
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

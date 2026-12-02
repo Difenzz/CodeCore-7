@@ -3202,12 +3202,55 @@ function appliquerStyleBulle(div, couleur, styleId) {
     if (styleId && styleId !== 'classique') div.classList.add('msg-style-' + styleId);
 }
 
-// Progression du Clicker enregistrée sur cet appareil
-function totalClickerLocal() {
+// ---------- Progression du Clicker : appareil + compte (synchronisée entre appareils) ----------
+// Sauvegarde = { lignes, total, clics, achats, t, epoch }. `epoch` change à chaque remise à zéro :
+// une sauvegarde d'une époque plus récente gagne toujours, sinon celle qui a le plus gros total.
+function meilleureSauvegarde(a, b) {
+    if (!a || typeof a !== 'object') return b || null;
+    if (!b || typeof b !== 'object') return a;
+    const ea = Number(a.epoch) || 0, eb = Number(b.epoch) || 0;
+    if (ea !== eb) return ea > eb ? a : b;
+    const ta = Number(a.total) || 0, tb = Number(b.total) || 0;
+    if (ta !== tb) return ta > tb ? a : b;
+    return (Number(a.t) || 0) >= (Number(b.t) || 0) ? a : b;
+}
+function sauvegardeClickerLocale() {
     try {
         const e = JSON.parse(localStorage.getItem('codecore_clicker_' + currentUsername) || 'null');
-        return e && Number.isFinite(e.total) ? e.total : 0;
-    } catch (err) { return 0; }
+        return e && typeof e === 'object' ? e : null;
+    } catch (err) { return null; }
+}
+function sauvegardeClickerCloud() {
+    const u = usersMap[currentUsername];
+    return u && u.clickerSave && typeof u.clickerSave === 'object' ? u.clickerSave : null;
+}
+// Meilleure progression connue pour ce compte (cet appareil ou le cloud)
+function totalClickerLocal() {
+    const b = meilleureSauvegarde(sauvegardeClickerLocale(), sauvegardeClickerCloud());
+    return b && Number.isFinite(Number(b.total)) ? Number(b.total) : 0;
+}
+// Envoie la progression complète sur le compte (limité à 1 envoi / 30 s sauf opts.force)
+let dernierEnvoiSauvegarde = 0;
+async function publierSauvegardeClicker(etat, opts) {
+    if (!currentUserDocId || !currentUsername || !etat) return;
+    opts = opts || {};
+    if (!opts.force && Date.now() - dernierEnvoiSauvegarde < 30000) return;
+    dernierEnvoiSauvegarde = Date.now();
+    const total = Math.floor(Math.max(0, Number(etat.total) || 0));
+    const save = {
+        lignes: Math.max(0, Number(etat.lignes) || 0), total: Number(etat.total) || 0, clics: Math.max(0, Number(etat.clics) || 0),
+        achats: Object.assign({}, etat.achats || {}), t: Number(etat.t) || Date.now(), epoch: Number(etat.epoch) || 0
+    };
+    try {
+        await db.collection('users').doc(currentUserDocId).update({ clickerSave: save, clickerTotal: total });
+        dernierEnvoiScore = Date.now();
+        dernierScoreEnvoye = total;
+        const u = usersMap[currentUsername];
+        if (u) { u.clickerSave = save; u.clickerTotal = total; }
+    } catch (e) {
+        dernierEnvoiSauvegarde = 0;
+        console.error('Erreur de synchronisation du Clicker :', e);
+    }
 }
 // ---------- Classement du Clicker ----------
 // Chaque joueur publie son total sur son document (champ clickerTotal) ; le classement
