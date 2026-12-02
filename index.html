@@ -456,12 +456,17 @@
             <div class="ck-tap-zone" id="ckTapZone">
                 <button id="ckTap" class="ck-tap" type="button" aria-label="Écrire du code">&lt;/&gt;</button>
             </div>
-            <h4 class="ck-section">Paliers · styles de bulle</h4>
-            <div class="ck-next" id="ckNext"></div>
-            <div class="ck-bar"><div class="ck-bar-fill" id="ckBarFill"></div></div>
-            <div class="ck-paliers" id="ckPaliers"></div>
             <h4 class="ck-section">Améliorations</h4>
             <div class="ck-upgrades" id="ckUpgrades"></div>
+            <h4 class="ck-section">Arbre de compétences</h4>
+            <div class="ck-prestige">
+                <div class="ck-prestige-info" id="ckPrestigeInfo"></div>
+                <button id="ckPrestigeBtn" class="ck-prestige-btn" type="button"></button>
+            </div>
+            <button id="ckSkillOpen" class="ck-skill-open" type="button">
+                <span><b>Ouvrir l’arbre de compétences</b><small id="ckSkillSub"></small></span>
+                <span class="ck-skill-pts" id="ckSkillPts">0 pt</span>
+            </button>
             <h4 class="ck-section">Badges · drops aléatoires</h4>
             <div class="ck-next" id="ckBadgeInfo"></div>
             <div class="ck-badge-rates" id="ckBadgeRates"></div>
@@ -469,9 +474,36 @@
             <div class="ck-board" id="ckBoard"></div>
             <div class="ck-foot">
                 <span class="ck-stats" id="ckStats"></span>
-                <button id="ckReset" class="ck-reset" type="button">Remettre à zéro</button>
+                <button id="ckReset" class="ck-reset" type="button">Tout effacer</button>
             </div>
         </div>
+    </div>
+</div>
+
+<!-- Arbre de compétences (carte) -->
+<div id="skillModal" class="modal-overlay sk-overlay" style="display: none;">
+    <div class="sk-box" role="dialog" aria-modal="true" aria-labelledby="skTitle">
+        <header class="sk-head">
+            <div class="sk-head-l">
+                <span class="panel-kicker">Clicker · Prestige</span>
+                <h2 id="skTitle">Arbre de compétences</h2>
+            </div>
+            <div class="sk-head-r">
+                <div class="sk-pts" id="skPts"><b>0</b><span>point</span></div>
+                <button id="ckRespec" class="ck-reset" type="button">Réattribuer mes points</button>
+                <button id="skCloseBtn" class="icon-btn" type="button" aria-label="Fermer"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg></button>
+            </div>
+        </header>
+        <div class="sk-viewport" id="skViewport">
+            <div class="sk-world" id="skWorld"></div>
+            <div class="sk-tools">
+                <button id="skZoomIn" class="icon-btn" type="button" aria-label="Zoom avant">+</button>
+                <button id="skZoomOut" class="icon-btn" type="button" aria-label="Zoom arrière">−</button>
+                <button id="skFit" class="icon-btn" type="button" aria-label="Tout voir">⌖</button>
+            </div>
+            <div class="sk-legend"><span><i class="l-dispo"></i>achetable</span><span><i class="l-ok"></i>acquis</span><span><i class="l-max"></i>maximum</span><span><i class="l-verrou"></i>verrouillé</span></div>
+        </div>
+        <div class="sk-detail" id="skDetail"></div>
     </div>
 </div>
 

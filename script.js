@@ -3015,18 +3015,47 @@ document.getElementById('leaveLobbyBtn').addEventListener('click', () => {
 const BULLES = [
     { id: 'classique', nom: 'Classique',   desc: 'Le style de base.',                       seuil: 0 },
     { id: 'arrondie',  nom: 'Arrondie',    desc: 'Des coins tout ronds.',                   seuil: 100 },
+    { id: 'rayures',   nom: 'Rayures',     desc: 'Des rayures obliques tout en finesse.',   seuil: 200 },
     { id: 'ombre',     nom: 'Ombre portée', desc: 'Une ombre franche, façon affiche.',      seuil: 300 },
+    { id: 'pois',      nom: 'Pois',        desc: 'Un semis de petits pois.',                seuil: 600 },
     { id: 'neon',      nom: 'Néon',        desc: 'Un halo lumineux à ta couleur.',          seuil: 1000 },
+    { id: 'damier',    nom: 'Damier',      desc: 'Un échiquier à ta couleur.',              seuil: 2000 },
     { id: 'pointille', nom: 'Pointillé',   desc: 'Un contour en pointillés, à découper.',   seuil: 3000 },
+    { id: 'vichy',     nom: 'Vichy',       desc: 'Un carreau de nappe de pique-nique.',     seuil: 5000 },
     { id: 'degrade',   nom: 'Dégradé',     desc: 'Un fondu de ta couleur.',                 seuil: 10000 },
+    { id: 'zigzag',    nom: 'Zigzag',      desc: 'Des dents de scie, façon chevrons.',      seuil: 20000 },
     { id: 'pixel',     nom: 'Pixel',       desc: 'Des angles crantés, esprit 8 bits.',      seuil: 30000 },
+    { id: 'vagues',    nom: 'Vagues',      desc: 'Des écailles qui défilent doucement.',    seuil: 60000 },
     { id: 'terminal',  nom: 'Terminal',    desc: 'Façon console de développeur.',           seuil: 100000 },
+    { id: 'losanges',  nom: 'Losanges',    desc: 'Un motif d’arlequin.',                    seuil: 200000 },
     { id: 'aurore',    nom: 'Aurore',      desc: 'Un dégradé qui ondule doucement.',        seuil: 300000 },
+    { id: 'grille',    nom: 'Plan',        desc: 'Un plan d’architecte quadrillé.',         seuil: 600000 },
     { id: 'verre',     nom: 'Verre',       desc: 'Translucide, bordé de ta couleur.',       seuil: 1000000 },
+    { id: 'circuit',   nom: 'Circuit',     desc: 'Un circuit imprimé qui pulse.',           seuil: 2000000 },
     { id: 'matrix',    nom: 'Matrix',      desc: 'Du code vert qui défile sur fond noir.',  seuil: 3000000 },
+    { id: 'givre',     nom: 'Givre',       desc: 'Des cristaux de glace sur la vitre.',     seuil: 6000000 },
     { id: 'arcenciel', nom: 'Arc-en-ciel', desc: 'Un contour animé aux mille couleurs.',    seuil: 10000000 },
+    { id: 'braise',    nom: 'Braise',      desc: 'Un brasier qui vacille.',                 seuil: 20000000 },
     { id: 'or',        nom: 'Or',          desc: 'Une feuille d’or qui scintille.',         seuil: 30000000 },
-    { id: 'cosmos',    nom: 'Cosmos',      desc: 'Un ciel étoilé à ta couleur.',            seuil: 100000000 }
+    { id: 'hologramme', nom: 'Hologramme', desc: 'Des reflets irisés qui glissent.',        seuil: 60000000 },
+    { id: 'cosmos',    nom: 'Cosmos',      desc: 'Un ciel étoilé à ta couleur.',            seuil: 100000000 },
+    { id: 'foudre',    nom: 'Foudre',      desc: 'Un orage électrique, éclairs à l’appui.', seuil: 200000000 },
+    { id: 'nebuleuse', nom: 'Nébuleuse', desc: 'Un nuage de gaz cosmique qui respire.', seuil: 1000000000 },
+    { id: 'lave', nom: 'Lave', desc: 'Du magma qui coule sous la croûte.', seuil: 2000000000 },
+    { id: 'cristal', nom: 'Cristal', desc: 'Des facettes qui accrochent la lumière.', seuil: 3000000000 },
+    { id: 'abysses', nom: 'Abysses', desc: 'Les profondeurs, et leurs reflets mouvants.', seuil: 6000000000 },
+    { id: 'toxique', nom: 'Toxique', desc: 'Des bulles de vase radioactive.', seuil: 10000000000 },
+    { id: 'sakura', nom: 'Sakura', desc: 'Une pluie de pétales de cerisier.', seuil: 20000000000 },
+    { id: 'obsidienne', nom: 'Obsidienne', desc: 'Du verre volcanique, un éclat qui passe.', seuil: 30000000000 },
+    { id: 'plasma', nom: 'Plasma', desc: 'Un cœur d’étoile qui tourbillonne.', seuil: 60000000000 },
+    { id: 'cyberpunk', nom: 'Cyberpunk', desc: 'Néons roses et cyan, ville sous la pluie.', seuil: 100000000000 },
+    { id: 'trounoir', nom: 'Trou noir', desc: 'Un disque d’accrétion autour du vide.', seuil: 200000000000 },
+    { id: 'supernova', nom: 'Supernova', desc: 'Une étoile qui explose, en boucle.', seuil: 300000000000 },
+    { id: 'glitch', nom: 'Glitch', desc: 'L’image se déchire en RVB.', seuil: 600000000000 },
+    { id: 'ether', nom: 'Éther', desc: 'Une lumière dorée, presque divine.', seuil: 1000000000000 },
+    { id: 'dragon', nom: 'Écailles de dragon', desc: 'Des écailles braise, un souffle de feu.', seuil: 2000000000000 },
+    { id: 'chrome', nom: 'Chrome liquide', desc: 'Du métal en fusion qui ondule.', seuil: 3000000000000 },
+    { id: 'bigbang', nom: 'Big Bang', desc: 'Tout commence ici. Un contour qui tourne, des étoiles qui naissent.', seuil: 6000000000000 }
 ];
 
 // ---------- Badges (drops aléatoires dans le Clicker) ----------
@@ -3041,35 +3070,76 @@ const RARETES = {
     rare:       { nom: 'Rare',       taux: 0.001,   bonus: 200 },
     epique:     { nom: 'Épique',     taux: 0.0002,  bonus: 1000 },
     legendaire: { nom: 'Légendaire', taux: 0.00004, bonus: 5000 },
-    mythique:   { nom: 'Mythique',   taux: 0.00001, bonus: 25000 }
+    mythique:   { nom: 'Mythique',   taux: 0.00001, bonus: 25000 },
+    divin:      { nom: 'Divin',      taux: 0.000002, bonus: 250000 }
 };
-const ORDRE_RARETES = ['commun', 'rare', 'epique', 'legendaire', 'mythique'];
+const ORDRE_RARETES = ['commun', 'rare', 'epique', 'legendaire', 'mythique', 'divin'];
 const BADGES = [
+    // Communs
     { id: 'bug',        nom: 'Bug de prod',          emoji: '🐛', rarete: 'commun',     desc: 'Ça marchait sur ma machine.' },
     { id: 'cafe',       nom: 'Café noir',            emoji: '☕', rarete: 'commun',     desc: 'Le carburant officiel du développeur.' },
     { id: 'pointvirg',  nom: 'Point-virgule',        emoji: ';',  rarete: 'commun',     desc: 'Un seul oubli, trois heures perdues.' },
     { id: 'canard',     nom: 'Canard en plastique',  emoji: '🦆', rarete: 'commun',     desc: 'Il écoute tes bugs sans juger.' },
+    { id: 'consolelog', nom: 'console.log',          emoji: '🖨️', rarete: 'commun',     desc: 'Le débogueur du pauvre.' },
+    { id: 'todo',       nom: 'TODO',                 emoji: '📝', rarete: 'commun',     desc: 'À faire un jour. Probablement jamais.' },
+    { id: 'pizza',      nom: 'Pause pizza',          emoji: '🍕', rarete: 'commun',     desc: 'Le dîner officiel des mises en prod.' },
+    { id: 'wifi',       nom: 'Wi-Fi capricieux',     emoji: '📶', rarete: 'commun',     desc: 'Une barre sur quatre, et c’est parti.' },
+    { id: 'stackoverflow', nom: 'Stack Overflow',    emoji: '🔍', rarete: 'commun',     desc: 'La réponse était dans le troisième résultat.' },
+    { id: 'tabsespaces', nom: 'Tabs vs espaces',     emoji: '⇥',  rarete: 'commun',     desc: 'La guerre éternelle.' },
+    { id: 'clavier',    nom: 'Touche collée',        emoji: '⌨️', rarete: 'commun',     desc: 'Un café renversé plus tard…' },
+    { id: 'rubberduck', nom: 'Post-it jaune',        emoji: '🗒️', rarete: 'commun',     desc: 'Le mot de passe est collé sur l’écran.' },
+    // Rares
     { id: 'copiercoller', nom: 'Copier-coller',      emoji: '📋', rarete: 'rare',       desc: 'Trouvé sur un forum, ça tourne.' },
     { id: 'nuit',       nom: 'Nuit blanche',         emoji: '🌙', rarete: 'rare',       desc: 'Encore un petit commit avant de dormir.' },
     { id: 'pushforce',  nom: 'Push --force',         emoji: '🚀', rarete: 'rare',       desc: 'Personne ne saura ce qu’il y avait avant.' },
     { id: 'ctrlz',      nom: 'Ctrl+Z',               emoji: '↩️', rarete: 'rare',       desc: 'Le meilleur ami du développeur.' },
+    { id: 'mergeconflict', nom: 'Merge conflict',    emoji: '⚔️', rarete: 'rare',       desc: 'Deux versions, un seul survivant.' },
+    { id: 'vendredi',   nom: 'Déploiement du vendredi', emoji: '🧨', rarete: 'rare',    desc: 'Le week-end commence par un incident.' },
+    { id: 'darkmode',   nom: 'Dark mode',            emoji: '🕶️', rarete: 'rare',       desc: 'Ta rétine te remercie.' },
+    { id: 'commitfix',  nom: 'Commit « fix »',       emoji: '🔧', rarete: 'rare',       desc: 'Le quarante-septième du même nom.' },
+    { id: 'onglets',    nom: 'Onglets infinis',      emoji: '🗂️', rarete: 'rare',       desc: '142 onglets ouverts, aucun lu.' },
+    { id: 'readme',     nom: 'README vide',          emoji: '📖', rarete: 'rare',       desc: 'La documentation, c’est pour les faibles.' },
+    { id: 'cache',      nom: 'Vider le cache',       emoji: '🧹', rarete: 'rare',       desc: 'La solution à 90 % des problèmes.' },
+    // Épiques
     { id: 'regex',      nom: 'Regex illisible',      emoji: '🧩', rarete: 'epique',     desc: 'Écrite un jour, incomprise le lendemain.' },
     { id: 'sudo',       nom: 'sudo',                 emoji: '🔑', rarete: 'epique',     desc: 'Les pleins pouvoirs, en une commande.' },
     { id: 'premiercoup', nom: 'Du premier coup',     emoji: '✅', rarete: 'epique',     desc: 'Compilé sans une seule erreur.' },
+    { id: 'vim',        nom: 'Piégé dans Vim',       emoji: '🪤', rarete: 'epique',     desc: 'Comment on quitte, déjà ?' },
+    { id: 'docker',     nom: 'Conteneurisé',         emoji: '🐳', rarete: 'epique',     desc: 'Chez moi, ça tourne dans Docker.' },
+    { id: 'gitblame',   nom: 'git blame',            emoji: '🕵️', rarete: 'epique',     desc: 'Le coupable, c’était toi.' },
+    { id: 'uptime',     nom: 'Uptime 99,99 %',       emoji: '📈', rarete: 'epique',     desc: 'Pas une minute de panne cette année.' },
+    { id: 'zeroday',    nom: 'Faille zero-day',      emoji: '🕳️', rarete: 'epique',     desc: 'Tu l’as trouvée avant tout le monde.' },
+    { id: 'refacto',    nom: 'Grand refacto',        emoji: '🏗️', rarete: 'epique',     desc: 'Tout réécrit, tout fonctionne. Miracle.' },
+    // Légendaires
     { id: 'root',       nom: 'Accès root',           emoji: '👑', rarete: 'legendaire', desc: 'Le serveur t’appartient.' },
     { id: 'licorne',    nom: 'Licorne',              emoji: '🦄', rarete: 'legendaire', desc: 'Une startup à un milliard dans ton Clicker.' },
-    { id: 'glitch',     nom: 'Glitch dans la matrice', emoji: '🌌', rarete: 'mythique', desc: 'Tu n’aurais pas dû voir ça.' }
+    { id: 'rmrf',       nom: 'rm -rf /',             emoji: '💥', rarete: 'legendaire', desc: 'Tu as vraiment tapé ça ?' },
+    { id: 'dragon',     nom: 'Dragon du legacy',     emoji: '🐉', rarete: 'legendaire', desc: 'Trente ans de code, un seul gardien.' },
+    { id: 'phenix',     nom: 'Phénix',               emoji: '🔥', rarete: 'legendaire', desc: 'Renaît de ses cendres après chaque crash.' },
+    { id: 'ia',         nom: 'IA consciente',        emoji: '🤖', rarete: 'legendaire', desc: 'Elle a fini ton code avant que tu commences.' },
+    // Mythiques
+    { id: 'glitch',     nom: 'Glitch dans la matrice', emoji: '🌌', rarete: 'mythique', desc: 'Tu n’aurais pas dû voir ça.' },
+    { id: 'helloworld', nom: 'Hello, World!',        emoji: '👋', rarete: 'mythique',   desc: 'Le premier programme, la dernière légende.' },
+    { id: 'bouclinf',   nom: 'Boucle infinie',       emoji: '🌀', rarete: 'mythique',   desc: 'while (true) { gagner(); }' },
+    { id: 'singularite', nom: 'Singularité',         emoji: '♾️', rarete: 'mythique',   desc: 'Le moment où le code s’écrit tout seul.' },
+    // Divins (au-dessus des mythiques)
+    { id: 'bigbang', nom: 'Big Bang', emoji: '💫', rarete: 'divin', desc: 'Au commencement, il y eut un premier commit.' },
+    { id: 'turing', nom: 'Machine de Turing', emoji: '🎞️', rarete: 'divin', desc: 'Tout ce qui est calculable, tu l’as calculé.' },
+    { id: 'quine', nom: 'Quine parfait', emoji: '🪞', rarete: 'divin', desc: 'Un programme qui s’imprime lui-même. Sans tricher.' },
+    { id: 'omega', nom: 'Point Oméga', emoji: 'Ω', rarete: 'divin', desc: 'La fin de l’histoire du code.' },
+    { id: 'demiurge', nom: 'Démiurge', emoji: '🪽', rarete: 'divin', desc: 'Que le code soit. Et le code fut.' }
 ];
 function badgeParId(id) { return BADGES.find(b => b.id === id) || null; }
 function tauxTexte(rarete) { return '1 / ' + Math.round(1 / RARETES[rarete].taux).toLocaleString('fr-FR'); }
 
 // Tirage d'un badge (ou null) : on teste du plus rare au plus courant
-function tirerBadge() {
+function tirerBadge(mult) {
     if (!currentUserDocId || !currentUsername) return null;
+    mult = Number(mult) > 0 ? Number(mult) : 1;   // bonus de l'arbre de compétences (Trèfle)
     let r = Math.random(), cumul = 0;
     for (let i = ORDRE_RARETES.length - 1; i >= 0; i--) {
         const k = ORDRE_RARETES[i];
-        cumul += RARETES[k].taux;
+        cumul += RARETES[k].taux * mult;
         if (r < cumul) {
             const pool = BADGES.filter(b => b.rarete === k);
             return pool[Math.floor(Math.random() * pool.length)];
@@ -3130,7 +3200,7 @@ function celebrationSuivante() {
     celebrationEnCours = true;
     const calme = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ov = document.createElement('div');
-    ov.className = 'unlock-overlay' + (o.rarete ? ' rar-' + o.rarete : '') + (o.rarete === 'mythique' || o.rarete === 'legendaire' ? ' unlock-grand' : '');
+    ov.className = 'unlock-overlay' + (o.rarete ? ' rar-' + o.rarete : '') + (o.rarete === 'divin' || o.rarete === 'mythique' || o.rarete === 'legendaire' ? ' unlock-grand' : '');
     ov.setAttribute('role', 'status');
     const carte = document.createElement('div');
     carte.className = 'unlock-card';
@@ -3152,7 +3222,7 @@ function celebrationSuivante() {
     ov.appendChild(carte);
     if (!calme) {
         const couleurs = o.rarete ? ['var(--rc)', '#fafafa', 'var(--rc)', '#fde68a'] : ['#3b82f6', '#a855f7', '#f59e0b', '#22c55e', '#ef4444', '#fafafa'];
-        const n = ov.classList.contains('unlock-grand') ? 70 : 44;
+        const n = o.rarete === 'divin' ? 130 : ov.classList.contains('unlock-grand') ? 70 : 44;
         for (let i = 0; i < n; i++) {
             const c = document.createElement('i');
             c.className = 'unlock-confetti';
@@ -3227,7 +3297,7 @@ function sauvegardeClickerCloud() {
 // Meilleure progression connue pour ce compte (cet appareil ou le cloud)
 function totalClickerLocal() {
     const b = meilleureSauvegarde(sauvegardeClickerLocale(), sauvegardeClickerCloud());
-    return b && Number.isFinite(Number(b.total)) ? Number(b.total) : 0;
+    return b ? (Number(b.total) || 0) + (Number(b.cumul) || 0) : 0;   // total cumulé, prestiges compris
 }
 // Envoie la progression complète sur le compte (limité à 1 envoi / 30 s sauf opts.force)
 let dernierEnvoiSauvegarde = 0;
@@ -3236,10 +3306,12 @@ async function publierSauvegardeClicker(etat, opts) {
     opts = opts || {};
     if (!opts.force && Date.now() - dernierEnvoiSauvegarde < 30000) return;
     dernierEnvoiSauvegarde = Date.now();
-    const total = Math.floor(Math.max(0, Number(etat.total) || 0));
+    const total = Math.floor(Math.max(0, (Number(etat.total) || 0) + (Number(etat.cumul) || 0)));   // classement = total cumulé
     const save = {
         lignes: Math.max(0, Number(etat.lignes) || 0), total: Number(etat.total) || 0, clics: Math.max(0, Number(etat.clics) || 0),
-        achats: Object.assign({}, etat.achats || {}), t: Number(etat.t) || Date.now(), epoch: Number(etat.epoch) || 0
+        achats: Object.assign({}, etat.achats || {}), t: Number(etat.t) || Date.now(), epoch: Number(etat.epoch) || 0,
+        cumul: Math.max(0, Number(etat.cumul) || 0), points: Math.max(0, Number(etat.points) || 0), gagnes: Math.max(0, Number(etat.gagnes) || 0),
+        prestiges: Math.max(0, Number(etat.prestiges) || 0), comp: Object.assign({}, etat.comp || {})
     };
     try {
         await db.collection('users').doc(currentUserDocId).update({ clickerSave: save, clickerTotal: total });
@@ -3321,7 +3393,13 @@ async function verifierPaliersBulles(totalActuel) {
         });
         const inedits = nouveaux.filter(b => !bullesNotifiees.has(b.id));
         inedits.forEach(b => bullesNotifiees.add(b.id));
-        inedits.forEach(b => celebrerDeblocage({ kicker: 'Décoration débloquée !', bulle: b.id, nom: 'Bulle « ' + b.nom + ' »', sous: b.desc }));
+        if (inedits.length > 3) {
+            // beaucoup d'un coup (ex. nouveaux motifs ajoutés) : une seule carte récapitulative
+            const dernier = inedits[inedits.length - 1];
+            celebrerDeblocage({ kicker: inedits.length + ' décorations débloquées !', bulle: dernier.id, nom: 'dont « ' + dernier.nom + ' »', sous: 'Retrouve-les dans Mon compte.' });
+        } else {
+            inedits.forEach(b => celebrerDeblocage({ kicker: 'Décoration débloquée !', bulle: b.id, nom: 'Bulle « ' + b.nom + ' »', sous: b.desc }));
+        }
     } catch (e) {
         console.error('Erreur de sauvegarde des paliers :', e);
     }
