@@ -899,33 +899,56 @@ function initUsersPresence() {
 }
 
 // Dessine tous les messages avec la couleur ACTUELLE de leur auteur
+// Rendu incrémental : une bulle dont le contenu n'a pas changé garde son nœud DOM.
+// Recréer toutes les bulles à chaque mise à jour (présence, scores du Clicker…)
+// relançait les animations des styles de bulle et les faisait clignoter.
 function renderMessages() {
     const chatBox = document.getElementById('chatBox');
     const proche = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 60;
-    chatBox.innerHTML = "";
-    cachedMessages.forEach(m => {
-        const div = document.createElement('div');
+    const anciens = new Map();
+    Array.from(chatBox.children).forEach(el => {
+        if (el._cle && !anciens.has(el._cle)) anciens.set(el._cle, el);
+        else el.remove();
+    });
+    const voulus = cachedMessages.map(m => {
         const colorClass = m.sender === currentUsername ? 'sent' : 'received';
         const displayName = nomAffiche(m.sender);
         const userColor = couleurUser(m.sender);
-        div.style.background = userColor;
-        div.style.borderColor = userColor;
-        div.style.color = couleurTexte(userColor);
-
-        div.className = `message ${colorClass}`;
-        appliquerStyleBulle(div, userColor, styleBulleDe(m.sender));
-        if (m._id) div.dataset.id = m._id;
-        if (m.sender !== currentUsername && Array.isArray(m.mentions) && m.mentions.includes(currentUsername)) div.classList.add('mentionne');
+        const styleId = styleBulleDe(m.sender);
+        const mentionne = m.sender !== currentUsername && Array.isArray(m.mentions) && m.mentions.includes(currentUsername);
         const time = m.createdAt ? new Date(m.createdAt.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '...';
         // Modération : le créateur du lobby / Dev peuvent supprimer (les messages de Dev restent protégés)
         const supprimable = peutSupprimerCeMessage(m);
-        div.innerHTML = `<div class="message-info"><div class="msg-who"><b class="msg-author" data-pseudo="${escapeHtml(m.sender)}">${escapeHtml(displayName)}</b>${badgesHtml(m.sender)}</div> <div class="msg-meta"><span>${time}</span>${m._id ? boutonsActionMessage() : ''}${supprimable ? `<button type="button" class="msg-delete" title="Supprimer ce message" aria-label="Supprimer ce message">${ICONE_POUBELLE}</button>` : ''}</div></div>${citationHtml(m)}${urlImageSeule(m) ? '' : `<div class="message-text">${texteAvecMentions(m.text || '')}</div>`}`;
+        const html = `<div class="message-info"><div class="msg-who"><b class="msg-author" data-pseudo="${escapeHtml(m.sender)}">${escapeHtml(displayName)}</b>${badgesHtml(m.sender)}</div> <div class="msg-meta"><span>${time}</span>${m._id ? boutonsActionMessage() : ''}${supprimable ? `<button type="button" class="msg-delete" title="Supprimer ce message" aria-label="Supprimer ce message">${ICONE_POUBELLE}</button>` : ''}</div></div>${citationHtml(m)}${urlImageSeule(m) ? '' : `<div class="message-text">${texteAvecMentions(m.text || '')}</div>`}`;
+        const cle = [m._id || '', colorClass, userColor, styleId || '', mentionne ? 1 : 0, m.image || '',
+            JSON.stringify(reactionsDe(m)), currentUsername, html].join('\u0001');
+        const existant = anciens.get(cle);
+        if (existant) { anciens.delete(cle); return existant; }
+
+        const div = document.createElement('div');
+        div.style.background = userColor;
+        div.style.borderColor = userColor;
+        div.style.color = couleurTexte(userColor);
+        div.className = `message ${colorClass}`;
+        appliquerStyleBulle(div, userColor, styleId);
+        if (m._id) div.dataset.id = m._id;
+        if (mentionne) div.classList.add('mentionne');
+        div.innerHTML = html;
         const imgEl = noeudImage(m);
         if (imgEl) (div.querySelector('.msg-reply') || div.querySelector('.message-info')).after(imgEl);
         const delBtn = div.querySelector('.msg-delete');
         if (delBtn) delBtn.addEventListener('click', () => supprimerMessage(m));
         branchierInteractions(div, m);
-        chatBox.appendChild(div);
+        div._cle = cle;
+        return div;
+    });
+    // Bulles obsolètes (supprimées ou modifiées)
+    anciens.forEach(el => el.remove());
+    // On ne déplace un nœud que s'il n'est pas déjà à sa place (le déplacer relancerait ses animations)
+    let ref = chatBox.firstChild;
+    voulus.forEach(div => {
+        if (div === ref) ref = ref.nextSibling;
+        else chatBox.insertBefore(div, ref);
     });
     // On oublie les images des messages supprimés
     const ids = new Set(cachedMessages.map(m => m._id));
