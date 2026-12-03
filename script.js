@@ -717,6 +717,7 @@ async function ouvrirSession(docId, data) {
     ecouterAdmins();
     ecouterNotifications();
     ecouterEffets();
+    ecouterEvenementsClicker();
 }
 
 // ---------- Connexion ----------
@@ -878,6 +879,7 @@ function initUsersPresence() {
         renderMessages(); // une couleur a pu changer
         redessinerCompte(); // le style de bulle ou les paliers ont pu changer
         if (redessinerClassementClicker) redessinerClassementClicker(); // les scores ont pu changer
+        majPastilleClicker(); // un cadeau d'événement a pu être récupéré depuis un autre appareil
         if (redessinerProfil) redessinerProfil(); // badges, score ou style d'un profil ouvert
         redessinerAdmin(); // un nouvel inscrit a pu apparaître dans le panneau
         redessinerTroll();
@@ -3037,20 +3039,20 @@ document.getElementById('leaveLobbyBtn').addEventListener('click', () => {
 // Toujours triée par seuil croissant (la barre de progression s'appuie sur cet ordre).
 const BULLES = [
     { id: 'classique', nom: 'Classique',   desc: 'Le style de base.',                       seuil: 0 },
-    { id: 'arrondie',  nom: 'Arrondie',    desc: 'Des coins tout ronds.',                   seuil: 100 },
-    { id: 'rayures',   nom: 'Rayures',     desc: 'Des rayures obliques tout en finesse.',   seuil: 200 },
-    { id: 'ombre',     nom: 'Ombre portée', desc: 'Une ombre franche, façon affiche.',      seuil: 300 },
-    { id: 'pois',      nom: 'Pois',        desc: 'Un semis de petits pois.',                seuil: 600 },
-    { id: 'neon',      nom: 'Néon',        desc: 'Un halo lumineux à ta couleur.',          seuil: 1000 },
-    { id: 'damier',    nom: 'Damier',      desc: 'Un échiquier à ta couleur.',              seuil: 2000 },
-    { id: 'pointille', nom: 'Pointillé',   desc: 'Un contour en pointillés, à découper.',   seuil: 3000 },
-    { id: 'vichy',     nom: 'Vichy',       desc: 'Un carreau de nappe de pique-nique.',     seuil: 5000 },
-    { id: 'degrade',   nom: 'Dégradé',     desc: 'Un fondu de ta couleur.',                 seuil: 10000 },
-    { id: 'zigzag',    nom: 'Zigzag',      desc: 'Des dents de scie, façon chevrons.',      seuil: 20000 },
-    { id: 'pixel',     nom: 'Pixel',       desc: 'Des angles crantés, esprit 8 bits.',      seuil: 30000 },
-    { id: 'vagues',    nom: 'Vagues',      desc: 'Des écailles qui défilent doucement.',    seuil: 60000 },
-    { id: 'terminal',  nom: 'Terminal',    desc: 'Façon console de développeur.',           seuil: 100000 },
-    { id: 'losanges',  nom: 'Losanges',    desc: 'Un motif d’arlequin.',                    seuil: 200000 },
+    { id: 'arrondie',  nom: 'Arrondie',    desc: 'Une pilule douce, avec reflet et halo.',                   seuil: 100 },
+    { id: 'rayures',   nom: 'Rayures',     desc: 'Des rayures de sucre d’orge qui défilent.',   seuil: 200 },
+    { id: 'ombre',     nom: 'Ombre portée', desc: 'Une ombre colorée et cernée, façon affiche.',      seuil: 300 },
+    { id: 'pois',      nom: 'Pois',        desc: 'Deux semis de pois qui dérivent.',                seuil: 600 },
+    { id: 'neon',      nom: 'Néon',        desc: 'Un tube néon qui grésille à ta couleur.',          seuil: 1000 },
+    { id: 'damier',    nom: 'Damier',      desc: 'Un damier verni, un reflet qui passe.',              seuil: 2000 },
+    { id: 'pointille', nom: 'Pointillé',   desc: 'Un bon à découper… les ciseaux sont là.',   seuil: 3000 },
+    { id: 'vichy',     nom: 'Vichy',       desc: 'La nappe de pique-nique, coutures comprises.',     seuil: 5000 },
+    { id: 'degrade',   nom: 'Dégradé',     desc: 'Un fondu de ta couleur qui change de teinte.',                 seuil: 10000 },
+    { id: 'zigzag',    nom: 'Zigzag',      desc: 'Des chevrons qui avancent.',      seuil: 20000 },
+    { id: 'pixel',     nom: 'Pixel',       desc: 'Angles crantés et ombre en escalier, 8 bits.',      seuil: 30000 },
+    { id: 'vagues',    nom: 'Vagues',      desc: 'Deux houles qui se croisent.',    seuil: 60000 },
+    { id: 'terminal',  nom: 'Terminal',    desc: 'Une fenêtre de console, curseur clignotant.',           seuil: 100000 },
+    { id: 'losanges',  nom: 'Losanges',    desc: 'Un arlequin à deux tons, reflet satiné.',                    seuil: 200000 },
     { id: 'aurore',    nom: 'Aurore',      desc: 'Un dégradé qui ondule doucement.',        seuil: 300000 },
     { id: 'grille',    nom: 'Plan',        desc: 'Un plan d’architecte quadrillé.',         seuil: 600000 },
     { id: 'verre',     nom: 'Verre',       desc: 'Translucide, bordé de ta couleur.',       seuil: 1000000 },
@@ -3207,6 +3209,163 @@ async function obtenirBadge(b) {
         console.error('Erreur de sauvegarde du badge :', e);
         return null;
     }
+}
+
+// ---------- Événements du Clicker (lancés par le compte Dev) ----------
+// Document partagé : workspace/clickerEvents -> { list: [{ id, titre, lignes, mult, cible, debut, fin, by }] }
+//   lignes : cadeau à récupérer une seule fois par joueur pendant l'événement (0 = pas de cadeau)
+//   mult   : multiplicateur de lignes (clic + production) tant que l'événement dure (1 = aucun)
+//   cible  : pseudo d'une seule personne, ou "" pour tout le monde
+// Sur le document de chaque utilisateur : clickerEventsRecus = ids des cadeaux déjà récupérés.
+const EVT_MAX_LIGNES = 1e15;
+const EVT_MULTS = [1, 2, 3, 5, 10];
+const EVT_MAX_DUREE = 7 * 24 * 3600 * 1000;
+let evenementsClicker = [];
+let evenementsVus = null;                 // ids déjà annoncés (null = premier chargement)
+const evenementsRecusLocal = new Set();   // récupérés dans cette session (avant le retour de Firestore)
+let redessinerEvenementsClicker = null;   // posé par clicker.js
+
+function nettoyerEvenement(e) {
+    if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
+    const lignes = Math.min(EVT_MAX_LIGNES, Math.max(0, Math.floor(Number(e.lignes) || 0)));
+    const mult = EVT_MULTS.includes(Number(e.mult)) ? Number(e.mult) : 1;
+    const fin = Number(e.fin) || 0;
+    if (!fin || (lignes <= 0 && mult <= 1)) return null;
+    return {
+        id: e.id.slice(0, 40),
+        titre: String(e.titre || 'Événement').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Événement',
+        lignes, mult, fin,
+        debut: Number(e.debut) || 0,
+        cible: typeof e.cible === 'string' ? e.cible : '',
+        by: typeof e.by === 'string' ? e.by : ''
+    };
+}
+function evenementActif(e, t) { return !!e && e.fin > (t || Date.now()); }
+function evenementPourMoi(e) { return !e.cible || e.cible === currentUsername; }
+function evenementsClickerActifs() {
+    const t = Date.now();
+    return evenementsClicker.filter(e => evenementActif(e, t) && evenementPourMoi(e));
+}
+// Pour le panneau Dev : tous les événements en cours, y compris ceux destinés à quelqu'un d'autre
+function evenementsClickerTous() {
+    const t = Date.now();
+    return evenementsClicker.filter(e => evenementActif(e, t));
+}
+function evenementDejaRecu(id) {
+    if (evenementsRecusLocal.has(id)) return true;
+    const u = usersMap[currentUsername];
+    return !!(u && Array.isArray(u.clickerEventsRecus) && u.clickerEventsRecus.includes(id));
+}
+// Plusieurs boosts en même temps : on garde le plus fort (ils ne se multiplient pas entre eux)
+function multiplicateurEvenements() {
+    return evenementsClickerActifs().reduce((m, e) => Math.max(m, e.mult || 1), 1);
+}
+function cadeauxEnAttente() {
+    return evenementsClickerActifs().filter(e => e.lignes > 0 && !evenementDejaRecu(e.id));
+}
+function fmtLignesEvt(n) {
+    const U = [[1e15, 'Bd'], [1e12, 'Bn'], [1e9, 'Md'], [1e6, 'M'], [1e3, 'k']];
+    if (n < 10000) return Math.floor(n).toLocaleString('fr-FR');
+    for (const [s, u] of U) if (n >= s) return (Math.floor(n / s * 100) / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' ' + u;
+    return Math.floor(n).toLocaleString('fr-FR');
+}
+function decrireEvenement(e) {
+    const morceaux = [];
+    if (e.lignes > 0) morceaux.push('+' + fmtLignesEvt(e.lignes) + ' lignes offertes');
+    if (e.mult > 1) morceaux.push('lignes ×' + e.mult);
+    return morceaux.join(' · ');
+}
+
+// Pastille sur le bouton Clicker tant qu'un cadeau attend d'être récupéré
+function majPastilleClicker() {
+    const btn = document.getElementById('clickerBtn');
+    if (!btn) return;
+    let dot = btn.querySelector('.ck-evt-dot');
+    const n = cadeauxEnAttente().length;
+    if (!n) { if (dot) dot.remove(); return; }
+    if (!dot) { dot = document.createElement('span'); dot.className = 'ck-evt-dot'; btn.appendChild(dot); }
+    dot.title = n + ' cadeau' + (n > 1 ? 'x' : '') + ' à récupérer';
+}
+
+function annoncerEvenement(e) {
+    if (e.lignes > 0) {
+        afficherNotification('🎁 Événement « ' + e.titre + ' » : ' + decrireEvenement(e) + '. Ouvre le Clicker pour récupérer ton cadeau !');
+        try { jouerEffet('confetti'); } catch (err) { /* effet indisponible */ }
+    } else {
+        afficherNotification('⚡ Événement « ' + e.titre + ' » : ' + decrireEvenement(e) + ' dans le Clicker !');
+    }
+}
+
+function ecouterEvenementsClicker() {
+    db.collection('workspace').doc('clickerEvents').onSnapshot(d => {
+        const brut = d.exists && Array.isArray(d.data().list) ? d.data().list : [];
+        evenementsClicker = brut.map(nettoyerEvenement).filter(Boolean);
+        const pourMoi = evenementsClickerActifs();
+        if (evenementsVus) {
+            pourMoi.filter(e => !evenementsVus.has(e.id) && e.by !== currentUsername).forEach(annoncerEvenement);
+        } else if (cadeauxEnAttente().length) {
+            afficherNotification('🎁 Un événement est en cours : ouvre le Clicker pour récupérer ton cadeau');
+        }
+        evenementsVus = new Set(evenementsClicker.map(e => e.id));
+        majPastilleClicker();
+        if (redessinerEvenementsClicker) redessinerEvenementsClicker();
+    }, e => console.error("Erreur d'écoute des événements du Clicker:", e));
+    // les événements expirent tout seuls : on rafraîchit la pastille de temps en temps
+    setInterval(() => { majPastilleClicker(); if (redessinerEvenementsClicker) redessinerEvenementsClicker(); }, 20000);
+}
+
+// Récupère le cadeau d'un événement. Renvoie le nombre de lignes à ajouter (0 = déjà récupéré, -1 = erreur).
+// Transaction : impossible de récupérer deux fois le même cadeau, même depuis deux appareils à la fois.
+async function recevoirEvenementClicker(id) {
+    const e = evenementsClickerActifs().find(x => x.id === id);
+    if (!e || !(e.lignes > 0) || !currentUserDocId) return 0;
+    if (evenementDejaRecu(id)) return 0;
+    const ref = db.collection('users').doc(currentUserDocId);
+    try {
+        const ok = await db.runTransaction(async tx => {
+            const d = await tx.get(ref);
+            const recus = d.exists && Array.isArray(d.data().clickerEventsRecus) ? d.data().clickerEventsRecus : [];
+            if (recus.includes(id)) return false;
+            tx.update(ref, { clickerEventsRecus: firebase.firestore.FieldValue.arrayUnion(id) });
+            return true;
+        });
+        evenementsRecusLocal.add(id);
+        majPastilleClicker();
+        return ok ? e.lignes : 0;
+    } catch (err) {
+        console.error('Erreur de récupération du cadeau :', err);
+        return -1;
+    }
+}
+
+// --- Réservé au compte Dev ---
+async function modifierEvenementsClicker(transformer) {
+    const ref = db.collection('workspace').doc('clickerEvents');
+    await db.runTransaction(async tx => {
+        const d = await tx.get(ref);
+        const t = Date.now();
+        const liste = (d.exists && Array.isArray(d.data().list) ? d.data().list : [])
+            .map(nettoyerEvenement).filter(e => e && evenementActif(e, t));   // on profite de chaque écriture pour purger les événements finis
+        tx.set(ref, { list: transformer(liste).slice(-20) });
+    });
+}
+async function creerEvenementClicker(o) {
+    if (!estSuperAdmin()) return false;
+    const t = Date.now();
+    const duree = Math.min(EVT_MAX_DUREE, Math.max(60000, Number(o.duree) || 0));
+    const ev = nettoyerEvenement({
+        id: t.toString(36) + Math.random().toString(36).slice(2, 7),
+        titre: o.titre, lignes: o.lignes, mult: o.mult, cible: o.cible || '',
+        debut: t, fin: t + duree, by: currentUsername
+    });
+    if (!ev) return false;
+    await modifierEvenementsClicker(liste => liste.concat([ev]));
+    return true;
+}
+async function terminerEvenementClicker(id) {
+    if (!estSuperAdmin()) return false;
+    await modifierEvenementsClicker(liste => liste.filter(e => e.id !== id));
+    return true;
 }
 
 // ---------- Animation de déblocage (badges + décorations de bulle) ----------

@@ -456,6 +456,64 @@
             <div class="ck-tap-zone" id="ckTapZone">
                 <button id="ckTap" class="ck-tap" type="button" aria-label="Écrire du code">&lt;/&gt;</button>
             </div>
+            <div class="ck-events" id="ckEvents" hidden></div>
+            <section class="ck-dev" id="ckDev" hidden aria-labelledby="ckDevTitle">
+                <div class="ck-dev-head">
+                    <span class="sk-admin-tag">Dev</span>
+                    <h4 id="ckDevTitle">Lancer un événement</h4>
+                </div>
+                <p class="ck-dev-help">Offre des lignes de code à tout le monde (ou à une seule personne) et/ou un boost de lignes pendant une durée limitée. Chaque joueur récupère le cadeau une seule fois.</p>
+                <div class="ck-dev-grid">
+                    <label class="ck-dev-field ck-dev-wide">
+                        <span>Titre</span>
+                        <input id="ckDevTitre" type="text" maxlength="60" placeholder="Ex. Week-end double ligne" autocomplete="off">
+                    </label>
+                    <label class="ck-dev-field">
+                        <span>Lignes offertes</span>
+                        <input id="ckDevLignes" type="text" inputmode="decimal" placeholder="Ex. 250k, 1,5M, 2Md" autocomplete="off">
+                    </label>
+                    <label class="ck-dev-field">
+                        <span>Boost</span>
+                        <select id="ckDevMult">
+                            <option value="1">Aucun</option>
+                            <option value="2">×2</option>
+                            <option value="3">×3</option>
+                            <option value="5">×5</option>
+                            <option value="10">×10</option>
+                        </select>
+                    </label>
+                    <label class="ck-dev-field">
+                        <span>Durée</span>
+                        <select id="ckDevDuree">
+                            <option value="600000">10 min</option>
+                            <option value="1800000">30 min</option>
+                            <option value="3600000" selected>1 h</option>
+                            <option value="10800000">3 h</option>
+                            <option value="43200000">12 h</option>
+                            <option value="86400000">24 h</option>
+                            <option value="259200000">3 jours</option>
+                            <option value="604800000">7 jours</option>
+                        </select>
+                    </label>
+                    <label class="ck-dev-field">
+                        <span>Pour</span>
+                        <input id="ckDevCible" type="text" list="ckDevPseudos" placeholder="Tout le monde" autocomplete="off">
+                        <datalist id="ckDevPseudos"></datalist>
+                    </label>
+                </div>
+                <div class="ck-dev-quick" id="ckDevQuick" aria-label="Montants rapides">
+                    <button type="button" data-v="10000">10 k</button>
+                    <button type="button" data-v="100000">100 k</button>
+                    <button type="button" data-v="1000000">1 M</button>
+                    <button type="button" data-v="100000000">100 M</button>
+                    <button type="button" data-v="1000000000">1 Md</button>
+                </div>
+                <div class="ck-dev-row">
+                    <small id="ckDevApercu"></small>
+                    <button id="ckDevLancer" class="ck-prestige-btn ck-dev-go" type="button">Lancer l’événement</button>
+                </div>
+                <div class="ck-dev-list" id="ckDevList"></div>
+            </section>
             <h4 class="ck-section">Améliorations</h4>
             <div class="ck-upgrades" id="ckUpgrades"></div>
             <h4 class="ck-section">Arbre de compétences</h4>

@@ -1640,18 +1640,6 @@ html.cc-on.cc-text .cc-dot { opacity: 0; }
 
 /* ---------- Styles de bulle de message ---------- */
 /* --ub = couleur de l'auteur, --ub2 = variante plus claire ou plus sombre (posées en ligne par le script) */
-.message.msg-style-arrondie { border-radius: 20px; }
-.message.msg-style-neon { box-shadow: 0 0 0 1px var(--ub), 0 0 14px var(--ub), 0 0 30px color-mix(in srgb, var(--ub) 55%, transparent); }
-.message.msg-style-degrade { background: linear-gradient(135deg, var(--ub), var(--ub2)) !important; }
-.message.msg-style-terminal {
-    background: color-mix(in srgb, var(--ub) 14%, #000) !important;
-    color: color-mix(in srgb, var(--ub) 45%, #fff) !important;
-    border: 1px solid var(--ub) !important;
-    border-radius: 3px;
-    font-family: var(--font-mono);
-}
-.message.msg-style-terminal * { font-family: var(--font-mono); }
-.message.msg-style-terminal .message-text::before { content: '> '; opacity: 0.7; }
 .message.msg-style-verre {
     background: color-mix(in srgb, var(--ub) 30%, transparent) !important;
     color: var(--fg) !important;
@@ -1671,16 +1659,6 @@ html.cc-on.cc-text .cc-dot { opacity: 0; }
     from { background-position: 0 0, 0% 0; }
     to   { background-position: 0 0, 300% 0; }
 }
-/* Ombre portée : ombre franche façon affiche */
-.message.msg-style-ombre { border: 1px solid var(--fg) !important; border-radius: 3px; box-shadow: 4px 4px 0 var(--fg); }
-/* Pointillé : contour à découper, à la couleur du texte pour rester lisible */
-.message.msg-style-pointille { border: 2px dashed currentColor !important; border-radius: 10px; }
-/* Pixel : angles crantés façon 8 bits (4 ombres pleines, sans clip-path pour ne rien rogner) */
-.message.msg-style-pixel {
-    border: none !important; border-radius: 0; font-family: var(--font-mono);
-    box-shadow: -3px 0 0 0 var(--fg), 3px 0 0 0 var(--fg), 0 -3px 0 0 var(--fg), 0 3px 0 0 var(--fg);
-}
-.message.msg-style-pixel * { font-family: var(--font-mono); }
 /* Aurore : dégradé de ta couleur qui ondule */
 .message.msg-style-aurore {
     background: linear-gradient(110deg, var(--ub), var(--ub2), var(--ub), var(--ub2)) !important;
@@ -1733,47 +1711,226 @@ html.cc-on.cc-text .cc-dot { opacity: 0; }
     .message.msg-style-arcenciel, .message.msg-style-aurore, .message.msg-style-or, .message.msg-style-cosmos { animation: none; }
 }
 
-/* ---------- Motifs de bulle (--ub = ta couleur, --ub2 = variante contrastée) ---------- */
+/* ---------- Premiers motifs de bulle (v2) ----------
+   --ub = ta couleur, --ub2 = variante contrastée (posées en ligne par le script).
+   Toujours lisibles : les motifs restent dans les tons de ta couleur, le texte garde sa couleur calculée. */
+
+/* Arrondie : une pilule douce, reflet en haut et halo de ta couleur */
+.message.msg-style-arrondie {
+    border-radius: 22px;
+    padding-left: 16px; padding-right: 16px;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 60%) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 18px -8px color-mix(in srgb, var(--ub) 85%, transparent);
+}
+
+/* Rayures : sucre d'orge qui défile doucement, avec un léger vernis */
 .message.msg-style-rayures {
-    background: repeating-linear-gradient(135deg, var(--ub2) 0 6px, transparent 6px 14px), var(--ub) !important;
-    border: 1px solid var(--ub2) !important;
-}
-.message.msg-style-pois {
-    background: radial-gradient(circle, var(--ub2) 2.5px, transparent 3px) 0 0 / 14px 14px, var(--ub) !important;
-    border-radius: 14px;
-}
-.message.msg-style-damier {
-    background: conic-gradient(var(--ub2) 25%, transparent 25% 50%, var(--ub2) 50% 75%, transparent 75%) 0 0 / 18px 18px, var(--ub) !important;
-    border: 1px solid var(--ub2) !important; border-radius: 2px;
-}
-.message.msg-style-vichy {
+    --rz: color-mix(in srgb, var(--ub2) 70%, transparent);
     background:
-        repeating-linear-gradient(0deg, color-mix(in srgb, var(--ub2) 55%, transparent) 0 8px, transparent 8px 16px),
-        repeating-linear-gradient(90deg, color-mix(in srgb, var(--ub2) 55%, transparent) 0 8px, transparent 8px 16px),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 60%),
+        linear-gradient(135deg, var(--rz) 25%, transparent 25% 50%, var(--rz) 50% 75%, transparent 75%) 0 0 / 22px 22px,
         var(--ub) !important;
+    border: 1px solid var(--ub2) !important;
+    animation: bulle-rayures 3s linear infinite;
+}
+@keyframes bulle-rayures { from { background-position: 0 0, 0 0; } to { background-position: 0 0, 22px 0; } }
+
+/* Ombre portée : affiche sérigraphiée, ombre colorée cernée, qui se soulève au survol */
+.message.msg-style-ombre {
+    border: 2px solid var(--fg) !important;
     border-radius: 4px;
+    box-shadow: 4px 4px 0 var(--ub2), 4px 4px 0 2px var(--fg);
 }
-.message.msg-style-zigzag {
+.message.msg-style-ombre:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--ub2), 6px 6px 0 2px var(--fg); }
+
+/* Pois : deux semis de pois qui dérivent en sens contraire */
+.message.msg-style-pois {
     background:
-        linear-gradient(135deg, color-mix(in srgb, var(--ub2) 60%, transparent) 25%, transparent 25%) -8px 0 / 16px 16px,
-        linear-gradient(225deg, color-mix(in srgb, var(--ub2) 60%, transparent) 25%, transparent 25%) -8px 0 / 16px 16px,
-        linear-gradient(315deg, color-mix(in srgb, var(--ub2) 60%, transparent) 25%, transparent 25%) 0 0 / 16px 16px,
-        linear-gradient(45deg, color-mix(in srgb, var(--ub2) 60%, transparent) 25%, transparent 25%) 0 0 / 16px 16px,
+        radial-gradient(circle, var(--ub2) 3.5px, transparent 4px) 0 0 / 18px 18px,
+        radial-gradient(circle, color-mix(in srgb, var(--ub2) 65%, transparent) 2px, transparent 2.5px) 9px 9px / 18px 18px,
         var(--ub) !important;
+    border-radius: 16px;
+    animation: bulle-pois 8s linear infinite;
 }
-.message.msg-style-vagues {
-    background: radial-gradient(circle at 50% 100%, transparent 7px, var(--ub2) 8px 9px, transparent 10px) 0 0 / 20px 12px, var(--ub) !important;
-    border-radius: 12px;
-    animation: bulle-vagues 3s linear infinite;
+@keyframes bulle-pois { from { background-position: 0 0, 9px 9px; } to { background-position: 18px 18px, 27px -9px; } }
+
+/* Néon : un tube lumineux qui grésille de temps en temps */
+.message.msg-style-neon {
+    border: 1px solid color-mix(in srgb, var(--ub) 50%, #fff) !important;
+    text-shadow: 0 0 6px color-mix(in srgb, var(--ub) 70%, transparent);
+    box-shadow:
+        inset 0 0 10px color-mix(in srgb, var(--ub) 45%, #fff),
+        0 0 0 1px var(--ub), 0 0 14px var(--ub), 0 0 32px color-mix(in srgb, var(--ub) 55%, transparent);
+    animation: bulle-neon 6s linear infinite;
 }
-@keyframes bulle-vagues { from { background-position: 0 0, 0 0; } to { background-position: 20px 0, 0 0; } }
-.message.msg-style-losanges {
+@keyframes bulle-neon {
+    0%, 88%, 92%, 95%, 100% {
+        box-shadow: inset 0 0 10px color-mix(in srgb, var(--ub) 45%, #fff),
+            0 0 0 1px var(--ub), 0 0 14px var(--ub), 0 0 32px color-mix(in srgb, var(--ub) 55%, transparent);
+    }
+    90%, 93.5% {
+        box-shadow: inset 0 0 4px color-mix(in srgb, var(--ub) 45%, #fff),
+            0 0 0 1px var(--ub), 0 0 4px var(--ub), 0 0 8px color-mix(in srgb, var(--ub) 30%, transparent);
+    }
+}
+
+/* Damier : un damier verni, un reflet qui passe en diagonale */
+.message.msg-style-damier {
+    --dz: color-mix(in srgb, var(--ub2) 75%, transparent);
     background:
-        linear-gradient(45deg, color-mix(in srgb, var(--ub2) 50%, transparent) 50%, transparent 50%) 0 0 / 22px 22px,
-        linear-gradient(-45deg, color-mix(in srgb, var(--ub2) 50%, transparent) 50%, transparent 50%) 0 0 / 22px 22px,
+        linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.26) 50%, transparent 60%) 100% 0 / 250% 100% no-repeat,
+        conic-gradient(var(--dz) 25%, transparent 0 50%, var(--dz) 0 75%, transparent 0) 0 0 / 16px 16px,
+        var(--ub) !important;
+    border: 2px solid var(--ub2) !important;
+    border-radius: 4px;
+    animation: bulle-damier 5s ease-in-out infinite;
+}
+@keyframes bulle-damier { 0% { background-position: 100% 0, 0 0; } 45%, 100% { background-position: 0% 0, 0 0; } }
+
+/* Pointillé : un bon à découper… et les ciseaux qui font le tour */
+.message.msg-style-pointille {
+    position: relative;
+    margin-top: 6px;
+    border: 2px dashed currentColor !important;
+    border-radius: 10px;
+}
+.message.msg-style-pointille::after {
+    content: '✂';
+    position: absolute; top: -0.72em; left: 8px;
+    padding: 0 3px; border-radius: 3px;
+    font-size: 13px; line-height: 1;
+    background: var(--bg); color: var(--fg);
+    pointer-events: none;
+    animation: bulle-ciseaux 9s ease-in-out infinite;
+}
+@keyframes bulle-ciseaux {
+    0%       { left: 8px; transform: scaleX(1); }
+    48%      { left: calc(100% - 26px); transform: scaleX(1); }
+    50%      { left: calc(100% - 26px); transform: scaleX(-1); }
+    98%      { left: 8px; transform: scaleX(-1); }
+    100%     { left: 8px; transform: scaleX(1); }
+}
+
+/* Vichy : la nappe de pique-nique, avec ses coutures */
+.message.msg-style-vichy {
+    position: relative;
+    background:
+        repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 3px),
+        repeating-linear-gradient(0deg, color-mix(in srgb, var(--ub2) 50%, transparent) 0 9px, transparent 9px 18px),
+        repeating-linear-gradient(90deg, color-mix(in srgb, var(--ub2) 50%, transparent) 0 9px, transparent 9px 18px),
         var(--ub) !important;
     border: 1px solid var(--ub2) !important;
+    border-radius: 6px;
+    padding: 11px 16px 12px;
 }
+.message.msg-style-vichy::after {
+    content: ''; position: absolute; inset: 4px;
+    border: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
+    border-radius: 3px; pointer-events: none;
+}
+
+/* Dégradé : un fondu de ta couleur qui glisse vers une teinte voisine */
+.message.msg-style-degrade {
+    background: linear-gradient(135deg, var(--ub), var(--ub2)) !important;
+    background: linear-gradient(135deg, var(--ub), oklch(from var(--ub) l c calc(h + 50)), var(--ub2), var(--ub)) 0 0 / 300% 300% !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 16px -8px color-mix(in srgb, var(--ub) 80%, transparent);
+    animation: bulle-degrade 10s ease-in-out infinite alternate;
+}
+@keyframes bulle-degrade { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+
+/* Zigzag : des chevrons qui avancent */
+.message.msg-style-zigzag {
+    --zz: color-mix(in srgb, var(--ub2) 65%, transparent);
+    background:
+        linear-gradient(135deg, var(--zz) 25%, transparent 25%) -9px 0 / 18px 18px,
+        linear-gradient(225deg, var(--zz) 25%, transparent 25%) -9px 0 / 18px 18px,
+        linear-gradient(315deg, var(--zz) 25%, transparent 25%) 0 0 / 18px 18px,
+        linear-gradient(45deg, var(--zz) 25%, transparent 25%) 0 0 / 18px 18px,
+        var(--ub) !important;
+    border: 1px solid var(--ub2) !important;
+    animation: bulle-zigzag 2.5s linear infinite;
+}
+@keyframes bulle-zigzag {
+    from { background-position: -9px 0, -9px 0, 0 0, 0 0; }
+    to   { background-position: 9px 0, 9px 0, 18px 0, 18px 0; }
+}
+
+/* Pixel : angles crantés, trame de points et ombre en escalier façon 8 bits */
+.message.msg-style-pixel {
+    border: none !important; border-radius: 0; font-family: var(--font-mono);
+    background-image: conic-gradient(rgba(0, 0, 0, 0.09) 25%, transparent 0 50%, rgba(0, 0, 0, 0.09) 0 75%, transparent 0) !important;
+    background-size: 4px 4px !important;
+    box-shadow:
+        -3px 0 0 0 var(--fg), 3px 0 0 0 var(--fg), 0 -3px 0 0 var(--fg), 0 3px 0 0 var(--fg),
+        6px 3px 0 0 color-mix(in srgb, var(--fg) 35%, var(--bg)), 3px 6px 0 0 color-mix(in srgb, var(--fg) 35%, var(--bg));
+    margin-right: 6px; margin-bottom: 4px;
+}
+.message.msg-style-pixel * { font-family: var(--font-mono); }
+
+/* Vagues : deux houles qui se croisent en bas de la bulle */
+.message.msg-style-vagues {
+    --vz: color-mix(in srgb, var(--ub2) 80%, transparent);
+    --vz2: color-mix(in srgb, var(--ub2) 45%, transparent);
+    background:
+        radial-gradient(ellipse 52% 100% at 50% 100%, var(--vz) 98%, transparent 100%) 0 calc(100% - 4px) / 26px 9px repeat-x,
+        linear-gradient(var(--vz), var(--vz)) 0 100% / 100% 5px no-repeat,
+        radial-gradient(ellipse 52% 100% at 50% 100%, var(--vz2) 98%, transparent 100%) 13px calc(100% - 9px) / 26px 9px repeat-x,
+        linear-gradient(var(--vz2), var(--vz2)) 0 100% / 100% 10px no-repeat,
+        linear-gradient(180deg, var(--ub), color-mix(in srgb, var(--ub) 80%, var(--ub2))) !important;
+    border-radius: 14px;
+    padding-bottom: 22px;
+    animation: bulle-vagues 3.2s linear infinite;
+}
+@keyframes bulle-vagues {
+    from { background-position: 0 calc(100% - 4px), 0 100%, 13px calc(100% - 9px), 0 100%, 0 0; }
+    to   { background-position: 26px calc(100% - 4px), 0 100%, -13px calc(100% - 9px), 0 100%, 0 0; }
+}
+
+/* Terminal : une vraie fenêtre de console, barre de titre et curseur qui clignote */
+.message.msg-style-terminal {
+    background:
+        radial-gradient(circle, #ff5f57 3.5px, transparent 4px) 8px 4px / 10px 10px no-repeat,
+        radial-gradient(circle, #febc2e 3.5px, transparent 4px) 21px 4px / 10px 10px no-repeat,
+        radial-gradient(circle, #28c840 3.5px, transparent 4px) 34px 4px / 10px 10px no-repeat,
+        linear-gradient(color-mix(in srgb, var(--ub) 30%, #202020), color-mix(in srgb, var(--ub) 30%, #202020)) 0 0 / 100% 18px no-repeat,
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px),
+        color-mix(in srgb, var(--ub) 12%, #0b0b0b) !important;
+    color: color-mix(in srgb, var(--ub) 45%, #fff) !important;
+    border: 1px solid color-mix(in srgb, var(--ub) 55%, #333) !important;
+    border-radius: 6px;
+    padding-top: 25px;
+    font-family: var(--font-mono);
+    box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.5);
+}
+.message.msg-style-terminal * { font-family: var(--font-mono); color: inherit; }
+.message.msg-style-terminal .message-text::before { content: '> '; opacity: 0.7; }
+.message.msg-style-terminal .message-text::after { content: '▍'; margin-left: 2px; animation: bulle-curseur 1.05s steps(1, end) infinite; }
+@keyframes bulle-curseur { 50% { opacity: 0; } }
+
+/* Losanges : un arlequin à deux tons, avec un reflet satiné */
+.message.msg-style-losanges {
+    --lz: color-mix(in srgb, var(--ub2) 60%, transparent);
+    background:
+        linear-gradient(110deg, transparent 40%, rgba(255, 255, 255, 0.2) 50%, transparent 60%) 100% 0 / 300% 100% no-repeat,
+        linear-gradient(to bottom right, var(--lz) 25%, transparent 25%) 0 0 / 20px 28px,
+        linear-gradient(to bottom left, var(--lz) 25%, transparent 25%) 0 0 / 20px 28px,
+        linear-gradient(to top left, var(--lz) 25%, transparent 25%) 0 0 / 20px 28px,
+        linear-gradient(to top right, var(--lz) 25%, transparent 25%) 0 0 / 20px 28px,
+        var(--ub) !important;
+    border: 1px solid var(--ub2) !important;
+    animation: bulle-losanges 6s ease-in-out infinite;
+}
+@keyframes bulle-losanges {
+    0%       { background-position: 100% 0, 0 0, 0 0, 0 0, 0 0; }
+    40%, 100% { background-position: 0% 0, 0 0, 0 0, 0 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .message.msg-style-rayures, .message.msg-style-pois, .message.msg-style-neon, .message.msg-style-damier,
+    .message.msg-style-pointille::after, .message.msg-style-degrade, .message.msg-style-zigzag,
+    .message.msg-style-vagues, .message.msg-style-terminal .message-text::after, .message.msg-style-losanges { animation: none; }
+}
+
 /* Plan d'architecte : quadrillage clair sur fond bleu nuit teinté */
 .message.msg-style-grille {
     background:
@@ -2649,3 +2806,76 @@ button.bdg-card:not(.locked):active { transform: scale(0.98); }
 }
 .sk-admin input:focus { border-color: var(--fg); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08); }
 @media (max-width: 640px) { .sk-admin { padding: 8px 12px; } .sk-admin input { min-height: 38px; } }
+
+/* =====================================================================
+   Clicker : événements (cadeaux de lignes et boosts lancés par Dev)
+   ===================================================================== */
+#clickerBtn { position: relative; }
+.ck-evt-dot {
+    position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%;
+    background: #f59e0b; box-shadow: 0 0 0 2px var(--panel), 0 0 10px rgba(245, 158, 11, 0.8);
+    animation: ck-evt-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ck-evt-pulse { 50% { transform: scale(1.25); box-shadow: 0 0 0 2px var(--panel), 0 0 16px rgba(245, 158, 11, 1); } }
+
+.ck-events[hidden], .ck-dev[hidden] { display: none; }
+.ck-events { display: flex; flex-direction: column; gap: 8px; }
+.ck-evt {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 14px; text-align: left;
+    border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 6px;
+    background:
+        linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.07) 50%, transparent 65%) 100% 0 / 300% 100% no-repeat,
+        linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.03));
+    animation: ck-evt-reflet 5s ease-in-out infinite, ui-rise 0.3s var(--ease-out, ease-out) both;
+}
+@keyframes ck-evt-reflet { 0% { background-position: 100% 0, 0 0; } 40%, 100% { background-position: 0% 0, 0 0; } }
+.ck-evt.boost { border-color: rgba(56, 189, 248, 0.55); background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(56, 189, 248, 0.03)); animation: ui-rise 0.3s var(--ease-out, ease-out) both; }
+.ck-evt.recu { border-color: var(--line-strong); background: var(--panel-2); animation: none; }
+.ck-evt-ic { flex: none; font-size: 1.6rem; line-height: 1; }
+.ck-evt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ck-evt-titre { font-size: 0.88rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-evt-desc { font-size: 0.74rem; color: var(--muted); }
+.ck-evt-temps { font-family: var(--font-mono); font-size: 0.66rem; color: var(--dim); }
+.ck-evt-btn {
+    flex: none; padding: 8px 12px; min-height: 36px; cursor: pointer;
+    font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600;
+    color: #1c1100; background: #f59e0b; border: 1px solid #f59e0b; border-radius: 4px;
+    transition: transform 0.15s, box-shadow 0.2s, opacity 0.15s;
+}
+.ck-evt-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(245, 158, 11, 0.35); }
+.ck-evt-btn:disabled { cursor: default; color: var(--muted); background: transparent; border-color: var(--line-strong); }
+.ck-evt-x { flex: none; font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; color: #38bdf8; }
+
+/* Panneau Dev */
+.ck-dev { display: flex; flex-direction: column; gap: 10px; padding: 12px; text-align: left; border: 1px dashed var(--line-strong); border-radius: 6px; background: var(--panel-2); }
+.ck-dev-head { display: flex; align-items: center; gap: 10px; }
+.ck-dev-head h4 { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.ck-dev-help { margin: 0; font-size: 0.72rem; color: var(--muted); line-height: 1.45; }
+.ck-dev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ck-dev-wide { grid-column: 1 / -1; }
+.ck-dev-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ck-dev-field > span { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.ck-dev-field input, .ck-dev-field select {
+    width: 100%; min-width: 0; padding: 7px 9px; font-family: var(--font-mono); font-size: 0.78rem;
+    color: var(--fg); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 4px; outline: none;
+}
+.ck-dev-field input:focus, .ck-dev-field select:focus { border-color: var(--fg); }
+.ck-dev-field input.invalide { border-color: #ef4444; }
+.ck-dev-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-dev-quick button {
+    padding: 3px 10px; font-family: var(--font-mono); font-size: 0.7rem; cursor: pointer;
+    color: var(--muted); background: transparent; border: 1px solid var(--line-strong); border-radius: 999px;
+}
+.ck-dev-quick button:hover { color: var(--fg); border-color: var(--fg); }
+.ck-dev-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ck-dev-row small { flex: 1; min-width: 160px; font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted); }
+.ck-dev-go { align-self: auto; flex: none; }
+.ck-dev-list { display: flex; flex-direction: column; gap: 6px; }
+.ck-dev-list:empty { display: none; }
+.ck-dev-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 4px; font-size: 0.76rem; }
+.ck-dev-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-dev-item small { color: var(--muted); font-family: var(--font-mono); font-size: 0.66rem; }
+@media (max-width: 520px) { .ck-dev-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .ck-evt, .ck-evt-dot { animation: none; } }

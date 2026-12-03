@@ -116,13 +116,16 @@
     function cumulTotal() { return (etat.cumul || 0) + etat.total; }   // total de toutes les parties (classement)
     function multGlobal() { return 1 + 0.10 * nc('noyau'); }
     function prix(a) { return Math.ceil(a.base * Math.pow(FACTEUR_PRIX, nb(a.id)) * (1 - 0.03 * nc('remise'))); }
-    function parSeconde() {
+    // Boost d'événement lancé par Dev (×1 s'il n'y en a pas)
+    function multEvt() { try { return typeof multiplicateurEvenements === 'function' ? multiplicateurEvenements() : 1; } catch (e) { return 1; } }
+    function parSecondeBrute() {
         const base = AMELIORATIONS.reduce((s, a) => s + (a.type === 'auto' ? a.val * nb(a.id) : 0), 0);
         return base * (1 + 0.25 * nc('cafeine')) * (1 + 0.5 * nc('datacenter')) * multGlobal();
     }
+    function parSeconde() { return parSecondeBrute() * multEvt(); }
     function parClic() {
         const base = 1 + AMELIORATIONS.reduce((s, a) => s + (a.type === 'clic' ? a.val * nb(a.id) : 0), 0);
-        return base * (1 + 0.25 * nc('doigts')) * multGlobal() + 0.02 * nc('macro') * parSeconde();
+        return (base * (1 + 0.25 * nc('doigts')) * multGlobal() + 0.02 * nc('macro') * parSecondeBrute()) * multEvt();
     }
     function absenceMax() { return ABSENCE_MAX_S + 7200 * nc('veille'); }
     function gainPrestige() {
@@ -497,7 +500,8 @@
     function afficher() {
         el.score.textContent = fmt(etat.lignes);
         const pc = parClic(), ps = parSeconde();
-        el.rates.textContent = fmt(pc) + ' / clic · ' + fmt(ps) + ' / s';
+        const me = multEvt();
+        el.rates.textContent = fmt(pc) + ' / clic · ' + fmt(ps) + ' / s' + (me > 1 ? ' · boost ×' + me : '');
         AMELIORATIONS.forEach(a => {
             const b = lignesUp[a.id];
             const p = prix(a);
@@ -620,7 +624,215 @@
             while (accumTirage >= 1) { accumTirage -= 1; tirageBadge(); }
         } else accumTirage = 0;
         afficher();
+        if (maintenant - dernierTempsEvt > 1000) majTempsEvenements();
         if (maintenant - derniereSauvegarde > 5000) { synchroDepuisCloud(); sauvegarder(); }
+    }
+
+    // ----- Événements (cadeaux de lignes + boosts lancés par Dev) -----
+    // Les données vivent dans script.js (evenementsClickerActifs, recevoirEvenementClicker…) ; ici, l'affichage.
+    let sigEvt = '', sigDev = '', dernierTempsEvt = 0;
+    const enRecuperation = new Set();
+    function estDev() { try { return typeof estSuperAdmin === 'function' && estSuperAdmin(); } catch (e) { return false; } }
+    function tempsRestant(fin) {
+        const s = Math.max(0, Math.round((fin - Date.now()) / 1000));
+        if (s < 60) return s + ' s';
+        const m = Math.floor(s / 60);
+        if (m < 60) return m + ' min ' + String(s % 60).padStart(2, '0') + ' s';
+        const h = Math.floor(m / 60);
+        if (h < 48) return h + ' h ' + String(m % 60).padStart(2, '0');
+        return Math.floor(h / 24) + ' j ' + (h % 24) + ' h';
+    }
+    function dessinerEvenements() {
+        if (!el.events || typeof evenementsClickerActifs !== 'function') return;
+        const liste = evenementsClickerActifs();
+        const sig = liste.map(e => e.id + (evenementDejaRecu(e.id) ? 'r' : '') + (enRecuperation.has(e.id) ? 'c' : '')).join('|');
+        if (sig !== sigEvt) {
+            sigEvt = sig;
+            el.events.innerHTML = '';
+            liste.forEach(e => {
+                const recu = evenementDejaRecu(e.id);
+                const cadeau = e.lignes > 0;
+                const carte = document.createElement('div');
+                carte.className = 'ck-evt' + (cadeau ? '' : ' boost') + (cadeau && recu && e.mult <= 1 ? ' recu' : '');
+                const ic = document.createElement('div'); ic.className = 'ck-evt-ic'; ic.textContent = cadeau ? (recu ? '✅' : '🎁') : '⚡';
+                const main = document.createElement('div'); main.className = 'ck-evt-main';
+                const t = document.createElement('div'); t.className = 'ck-evt-titre'; t.textContent = e.titre;
+                const d = document.createElement('div'); d.className = 'ck-evt-desc';
+                d.textContent = decrireEvenement(e) + (e.cible ? ' · rien que pour toi' : '');
+                const tps = document.createElement('div'); tps.className = 'ck-evt-temps'; tps.dataset.fin = e.fin;
+                tps.textContent = 'Se termine dans ' + tempsRestant(e.fin);
+                main.append(t, d, tps);
+                carte.append(ic, main);
+                if (cadeau) {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.className = 'ck-evt-btn';
+                    b.disabled = recu || enRecuperation.has(e.id);
+                    b.textContent = recu ? 'Récupéré' : enRecuperation.has(e.id) ? '…' : 'Récupérer +' + fmt(e.lignes);
+                    b.addEventListener('click', () => recupererCadeau(e));
+                    carte.appendChild(b);
+                } else {
+                    const x = document.createElement('span'); x.className = 'ck-evt-x'; x.textContent = '×' + e.mult;
+                    carte.appendChild(x);
+                }
+                el.events.appendChild(carte);
+            });
+        }
+        el.events.hidden = !liste.length;
+        majTempsEvenements();
+        dessinerDev();
+    }
+    function majTempsEvenements() {
+        dernierTempsEvt = Date.now();
+        let fini = false;
+        document.querySelectorAll('#clickerModal [data-fin]').forEach(n => {
+            const fin = Number(n.dataset.fin);
+            if (fin <= Date.now()) fini = true;
+            n.textContent = (n.dataset.prefixe || 'Se termine dans ') + tempsRestant(fin);
+        });
+        if (fini) { sigEvt = ''; sigDev = ''; setTimeout(dessinerEvenements, 0); }
+    }
+    async function recupererCadeau(e) {
+        if (!etat || enRecuperation.has(e.id)) return;
+        enRecuperation.add(e.id); sigEvt = ''; dessinerEvenements();
+        const n = await recevoirEvenementClicker(e.id);
+        enRecuperation.delete(e.id);
+        if (n > 0 && etat) {
+            etat.lignes += n; etat.total += n;
+            afficher();
+            sauvegarder(true);
+            if (typeof celebrerDeblocage === 'function') {
+                celebrerDeblocage({ kicker: 'Cadeau d’événement', emoji: '🎁', nom: '+' + fmt(n) + ' lignes de code', sous: e.titre, rarete: 'legendaire' });
+            }
+        } else if (n === 0) afficherNotification('Ce cadeau a déjà été récupéré');
+        else afficherNotification('Impossible de récupérer le cadeau, réessaie');
+        sigEvt = ''; dessinerEvenements();
+    }
+
+    // Panneau Dev : création + liste des événements en cours
+    // Accepte « 250000 », « 250 000 », « 250k », « 1,5M », « 2 Md », « 3Bn »…
+    function lireMontant(txt) {
+        const m = /^\s*([\d\s.,]+)\s*(k|m|md|b|bn|t|bd)?\s*$/i.exec(String(txt || ''));
+        if (!m) return NaN;
+        const v = Number(m[1].replace(/\s/g, '').replace(',', '.'));
+        const u = { k: 1e3, m: 1e6, md: 1e9, b: 1e9, bn: 1e12, t: 1e12, bd: 1e15 }[(m[2] || '').toLowerCase()] || 1;
+        return Number.isFinite(v) ? Math.floor(v * u) : NaN;
+    }
+    function lireFormulaireDev() {
+        const txt = el.devLignes.value.trim();
+        const lignes = txt ? lireMontant(txt) : 0;
+        const mult = Number(el.devMult.value) || 1;
+        const cible = el.devCible.value.trim();
+        const ciblesConnues = Object.keys(typeof usersMap !== 'undefined' ? usersMap : {});
+        return {
+            titre: el.devTitre.value.trim() || 'Événement',
+            lignes, mult, cible,
+            duree: Number(el.devDuree.value) || 3600000,
+            lignesOk: Number.isFinite(lignes) && lignes >= 0 && lignes <= 1e15,
+            cibleOk: !cible || ciblesConnues.includes(cible)
+        };
+    }
+    function majApercuDev() {
+        if (!el.devApercu) return;
+        const f = lireFormulaireDev();
+        el.devLignes.classList.toggle('invalide', !f.lignesOk);
+        el.devCible.classList.toggle('invalide', !f.cibleOk);
+        let txt;
+        if (!f.lignesOk) txt = 'Montant invalide (ex. 250k, 1,5M, 2Md)';
+        else if (!f.cibleOk) txt = 'Pseudo inconnu';
+        else if (f.lignes <= 0 && f.mult <= 1) txt = 'Choisis des lignes à offrir et/ou un boost';
+        else {
+            const quoi = [];
+            if (f.lignes > 0) quoi.push('+' + fmt(f.lignes) + ' lignes');
+            if (f.mult > 1) quoi.push('boost ×' + f.mult);
+            txt = quoi.join(' + ') + ' pour ' + (f.cible || 'tout le monde') + ', pendant ' + el.devDuree.options[el.devDuree.selectedIndex].text;
+        }
+        el.devApercu.textContent = txt;
+        el.devGo.disabled = !f.lignesOk || !f.cibleOk || (f.lignes <= 0 && f.mult <= 1);
+    }
+    function dessinerDev() {
+        if (!el.dev) return;
+        const dev = estDev();
+        el.dev.hidden = !dev;
+        if (!dev) return;
+        const liste = typeof evenementsClickerTous === 'function' ? evenementsClickerTous() : [];
+        const sig = liste.map(e => e.id).join('|');
+        if (sig === sigDev) return;
+        sigDev = sig;
+        el.devList.innerHTML = '';
+        liste.forEach(e => {
+            const it = document.createElement('div'); it.className = 'ck-dev-item';
+            const txt = document.createElement('span');
+            txt.textContent = e.titre + ' · ' + decrireEvenement(e) + (e.cible ? ' → ' + e.cible : '');
+            const tps = document.createElement('small'); tps.dataset.fin = e.fin; tps.dataset.prefixe = 'encore ';
+            tps.textContent = 'encore ' + tempsRestant(e.fin);
+            const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'ck-reset'; stop.textContent = 'Terminer';
+            stop.addEventListener('click', async () => {
+                if (!stop.dataset.sur) {
+                    stop.dataset.sur = '1'; stop.textContent = 'Confirmer ?';
+                    setTimeout(() => { stop.dataset.sur = ''; stop.textContent = 'Terminer'; }, 3000);
+                    return;
+                }
+                stop.disabled = true;
+                try { await terminerEvenementClicker(e.id); afficherNotification('Événement « ' + e.titre + ' » terminé'); }
+                catch (err) { console.error(err); afficherNotification('Action impossible, réessaie'); stop.disabled = false; }
+            });
+            const droite = document.createElement('div'); droite.style.cssText = 'display:flex;align-items:center;gap:8px;flex:none';
+            droite.append(tps, stop);
+            it.append(txt, droite);
+            el.devList.appendChild(it);
+        });
+    }
+    function remplirPseudosDev() {
+        if (!el.devPseudos || typeof usersMap === 'undefined') return;
+        el.devPseudos.innerHTML = '';
+        Object.keys(usersMap).sort((a, b) => a.localeCompare(b)).forEach(p => {
+            const o = document.createElement('option'); o.value = p; el.devPseudos.appendChild(o);
+        });
+    }
+    async function lancerEvenement() {
+        if (!estDev()) return;
+        const f = lireFormulaireDev();
+        if (!f.lignesOk || !f.cibleOk || (f.lignes <= 0 && f.mult <= 1)) { majApercuDev(); return; }
+        el.devGo.disabled = true; el.devGo.textContent = 'Lancement…';
+        try {
+            const ok = await creerEvenementClicker(f);
+            if (ok) {
+                afficherNotification('Événement « ' + f.titre + ' » lancé pour ' + (f.cible || 'tout le monde'));
+                el.devTitre.value = ''; el.devLignes.value = ''; el.devMult.value = '1'; el.devCible.value = '';
+            } else afficherNotification('Événement invalide');
+        } catch (err) {
+            console.error('Erreur de création d’événement :', err);
+            afficherNotification('Impossible de lancer l’événement, réessaie');
+        }
+        el.devGo.textContent = 'Lancer l’événement';
+        majApercuDev();
+    }
+    function brancherEvenements() {
+        el.events = document.getElementById('ckEvents');
+        el.dev = document.getElementById('ckDev');
+        el.devTitre = document.getElementById('ckDevTitre');
+        el.devLignes = document.getElementById('ckDevLignes');
+        el.devMult = document.getElementById('ckDevMult');
+        el.devDuree = document.getElementById('ckDevDuree');
+        el.devCible = document.getElementById('ckDevCible');
+        el.devPseudos = document.getElementById('ckDevPseudos');
+        el.devApercu = document.getElementById('ckDevApercu');
+        el.devGo = document.getElementById('ckDevLancer');
+        el.devList = document.getElementById('ckDevList');
+        if (!el.dev) return;
+        [el.devTitre, el.devLignes, el.devCible].forEach(i => i.addEventListener('input', majApercuDev));
+        [el.devMult, el.devDuree].forEach(i => i.addEventListener('change', majApercuDev));
+        el.devLignes.addEventListener('keydown', (e) => { if (e.key === 'Enter') lancerEvenement(); });
+        el.devGo.addEventListener('click', lancerEvenement);
+        document.getElementById('ckDevQuick').addEventListener('click', (e) => {
+            const b = e.target.closest('button[data-v]');
+            if (!b) return;
+            el.devLignes.value = b.textContent.replace(/\s/g, '');
+            majApercuDev();
+        });
+        if (typeof redessinerEvenementsClicker !== 'undefined') {
+            redessinerEvenementsClicker = () => { if (ouvert) { sigEvt = ''; sigDev = ''; dessinerEvenements(); afficher(); } };
+        }
     }
 
     function ouvrir() {
@@ -628,7 +840,7 @@
         etat = charger();
         // gains pendant l'absence
         const absence = Math.min(absenceMax(), Math.max(0, (Date.now() - etat.t) / 1000));
-        const gainAbsence = absence * parSeconde();
+        const gainAbsence = absence * parSecondeBrute();   // le boost d'événement ne compte pas hors ligne
         if (absence > 10 && gainAbsence >= 1) {
             etat.lignes += gainAbsence; etat.total += gainAbsence;
             el.info.textContent = '+' + fmt(gainAbsence) + ' lignes écrites pendant ton absence';
@@ -638,6 +850,10 @@
         palierIdx = 0;   // force une vérification des paliers déjà atteints
         ouvert = true;
         el.modal.style.display = 'flex';
+        remplirPseudosDev();
+        sigEvt = ''; sigDev = '';
+        dessinerEvenements();
+        majApercuDev();
         tick = Date.now();
         derniereSauvegarde = Date.now();
         afficher();
@@ -670,6 +886,7 @@
         const modal = document.getElementById('clickerModal');
         if (!btn || !modal) return;
         construire();
+        brancherEvenements();
         btn.addEventListener('click', ouvrir);
         document.getElementById('clickerCloseBtn').addEventListener('click', fermer);
         modal.addEventListener('mousedown', (e) => { if (e.target === modal) fermer(); });
