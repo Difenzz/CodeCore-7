@@ -658,9 +658,9 @@
                 const main = document.createElement('div'); main.className = 'ck-evt-main';
                 const t = document.createElement('div'); t.className = 'ck-evt-titre'; t.textContent = e.titre;
                 const d = document.createElement('div'); d.className = 'ck-evt-desc';
-                d.textContent = decrireEvenement(e) + (e.cible ? ' · rien que pour toi' : '');
-                const tps = document.createElement('div'); tps.className = 'ck-evt-temps'; tps.dataset.fin = e.fin;
-                tps.textContent = 'Se termine dans ' + tempsRestant(e.fin);
+                d.textContent = decrireEvenement(e) + (e.cibles.length ? ' · rien que pour toi' : '');
+                const tps = document.createElement('div'); tps.className = 'ck-evt-temps'; tps.dataset.fin = finLocaleEvenement(e);
+                tps.textContent = 'Se termine dans ' + tempsRestant(finLocaleEvenement(e));
                 main.append(t, d, tps);
                 carte.append(ic, main);
                 if (cadeau) {
@@ -694,8 +694,10 @@
     async function recupererCadeau(e) {
         if (!etat || enRecuperation.has(e.id)) return;
         enRecuperation.add(e.id); sigEvt = ''; dessinerEvenements();
-        const n = await recevoirEvenementClicker(e.id);
+        let r;
+        try { r = await recevoirEvenementClicker(e.id); } catch (err) { console.error(err); r = { erreur: err && err.message }; }
         enRecuperation.delete(e.id);
+        const n = r && r.lignes || 0;
         if (n > 0 && etat) {
             etat.lignes += n; etat.total += n;
             afficher();
@@ -703,8 +705,8 @@
             if (typeof celebrerDeblocage === 'function') {
                 celebrerDeblocage({ kicker: 'Cadeau d’événement', emoji: '🎁', nom: '+' + fmt(n) + ' lignes de code', sous: e.titre, rarete: 'legendaire' });
             }
-        } else if (n === 0) afficherNotification('Ce cadeau a déjà été récupéré');
-        else afficherNotification('Impossible de récupérer le cadeau, réessaie');
+        } else if (r && r.erreur) afficherNotification('Cadeau indisponible : ' + r.erreur);
+        else afficherNotification('Ce cadeau a déjà été récupéré');
         sigEvt = ''; dessinerEvenements();
     }
 
@@ -721,30 +723,30 @@
         const txt = el.devLignes.value.trim();
         const lignes = txt ? lireMontant(txt) : 0;
         const mult = Number(el.devMult.value) || 1;
-        const cible = el.devCible.value.trim();
-        const ciblesConnues = Object.keys(typeof usersMap !== 'undefined' ? usersMap : {});
+        const connus = typeof usersMap !== 'undefined' ? usersMap : {};
+        const cibles = modeCible === 'choix' ? Array.from(ciblesChoisies).filter(p => connus[p]) : [];
         return {
             titre: el.devTitre.value.trim() || 'Événement',
-            lignes, mult, cible,
+            lignes, mult, cibles,
             duree: Number(el.devDuree.value) || 3600000,
             lignesOk: Number.isFinite(lignes) && lignes >= 0 && lignes <= 1e15,
-            cibleOk: !cible || ciblesConnues.includes(cible)
+            cibleOk: modeCible === 'tous' || cibles.length > 0
         };
     }
     function majApercuDev() {
         if (!el.devApercu) return;
         const f = lireFormulaireDev();
         el.devLignes.classList.toggle('invalide', !f.lignesOk);
-        el.devCible.classList.toggle('invalide', !f.cibleOk);
+
         let txt;
         if (!f.lignesOk) txt = 'Montant invalide (ex. 250k, 1,5M, 2Md)';
-        else if (!f.cibleOk) txt = 'Pseudo inconnu';
+        else if (!f.cibleOk) txt = 'Choisis au moins une personne';
         else if (f.lignes <= 0 && f.mult <= 1) txt = 'Choisis des lignes à offrir et/ou un boost';
         else {
             const quoi = [];
             if (f.lignes > 0) quoi.push('+' + fmt(f.lignes) + ' lignes');
             if (f.mult > 1) quoi.push('boost ×' + f.mult);
-            txt = quoi.join(' + ') + ' pour ' + (f.cible || 'tout le monde') + ', pendant ' + el.devDuree.options[el.devDuree.selectedIndex].text;
+            txt = quoi.join(' + ') + ' pour ' + nomsCibles(f.cibles) + ', pendant ' + el.devDuree.options[el.devDuree.selectedIndex].text;
         }
         el.devApercu.textContent = txt;
         el.devGo.disabled = !f.lignesOk || !f.cibleOk || (f.lignes <= 0 && f.mult <= 1);
@@ -755,16 +757,45 @@
         el.dev.hidden = !dev;
         if (!dev) return;
         const liste = typeof evenementsClickerTous === 'function' ? evenementsClickerTous() : [];
-        const sig = liste.map(e => e.id).join('|');
+        const err = typeof evenementsErreur === 'string' ? evenementsErreur : '';
+        const sig = liste.map(e => e.id + ':' + e.recus.join(',')).join('|') + '#' + err;
         if (sig === sigDev) return;
         sigDev = sig;
         el.devList.innerHTML = '';
+        if (err) {
+            const w = document.createElement('div'); w.className = 'ck-dev-item ck-dev-err';
+            w.textContent = '⚠ Lecture des événements impossible : ' + err;
+            el.devList.appendChild(w);
+        }
         liste.forEach(e => {
             const it = document.createElement('div'); it.className = 'ck-dev-item';
             const txt = document.createElement('span');
-            txt.textContent = e.titre + ' · ' + decrireEvenement(e) + (e.cible ? ' → ' + e.cible : '');
-            const tps = document.createElement('small'); tps.dataset.fin = e.fin; tps.dataset.prefixe = 'encore ';
-            tps.textContent = 'encore ' + tempsRestant(e.fin);
+            txt.className = 'ck-dev-item-txt';
+            const l1 = document.createElement('b'); l1.textContent = e.titre;
+            const l2 = document.createElement('em'); l2.textContent = decrireEvenement(e);
+            txt.append(l1, l2);
+            // Qui a récupéré le cadeau
+            if (e.cibles.length) {
+                const qui = document.createElement('span'); qui.className = 'ck-dev-qui';
+                e.cibles.forEach(p => {
+                    const c = document.createElement('i');
+                    const ok = e.recus.includes(p);
+                    c.className = ok ? 'ok' : '';
+                    c.textContent = (ok ? '✓ ' : '') + p;
+                    c.title = ok ? p + ' a récupéré son cadeau' : p + ' n’a pas encore récupéré';
+                    qui.appendChild(c);
+                });
+                txt.appendChild(qui);
+            } else if (e.lignes > 0) {
+                const qui = document.createElement('span'); qui.className = 'ck-dev-qui';
+                const c = document.createElement('i'); c.className = e.recus.length ? 'ok' : '';
+                c.textContent = e.recus.length ? 'récupéré par ' + e.recus.length + ' personne' + (e.recus.length > 1 ? 's' : '') : 'personne n’a encore récupéré';
+                c.title = e.recus.join(', ');
+                qui.appendChild(c);
+                txt.appendChild(qui);
+            }
+            const tps = document.createElement('small'); tps.dataset.fin = finLocaleEvenement(e); tps.dataset.prefixe = 'encore ';
+            tps.textContent = 'encore ' + tempsRestant(finLocaleEvenement(e));
             const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'ck-reset'; stop.textContent = 'Terminer';
             stop.addEventListener('click', async () => {
                 if (!stop.dataset.sur) {
@@ -774,7 +805,7 @@
                 }
                 stop.disabled = true;
                 try { await terminerEvenementClicker(e.id); afficherNotification('Événement « ' + e.titre + ' » terminé'); }
-                catch (err) { console.error(err); afficherNotification('Action impossible, réessaie'); stop.disabled = false; }
+                catch (err) { console.error(err); afficherNotification('Action impossible : ' + messageErreurFirebase(err)); stop.disabled = false; }
             });
             const droite = document.createElement('div'); droite.style.cssText = 'display:flex;align-items:center;gap:8px;flex:none';
             droite.append(tps, stop);
@@ -782,11 +813,77 @@
             el.devList.appendChild(it);
         });
     }
-    function remplirPseudosDev() {
-        if (!el.devPseudos || typeof usersMap === 'undefined') return;
-        el.devPseudos.innerHTML = '';
-        Object.keys(usersMap).sort((a, b) => a.localeCompare(b)).forEach(p => {
-            const o = document.createElement('option'); o.value = p; el.devPseudos.appendChild(o);
+    // ----- Sélecteur de destinataires -----
+    let modeCible = 'tous';
+    const ciblesChoisies = new Set();
+    function nomAffiche(p) { const u = usersMap[p]; return (u && u.surnom) || p; }
+    function enLigne(p) { try { return typeof estEnLigne === 'function' && estEnLigne(usersMap[p]); } catch (e) { return false; } }
+    function nomsCibles(liste) {
+        if (!liste.length) return 'tout le monde';
+        const noms = liste.map(nomAffiche);
+        if (noms.length <= 3) return noms.join(', ');
+        return noms.slice(0, 2).join(', ') + ' et ' + (noms.length - 2) + ' autres';
+    }
+    function pastilleJoueur(p) {
+        const a = document.createElement('span'); a.className = 'ck-cible-av';
+        const u = usersMap[p] || {};
+        a.style.background = u.color || '#444';
+        a.style.color = typeof couleurTexte === 'function' ? couleurTexte(u.color || '#444') : '#fff';
+        a.textContent = (nomAffiche(p)[0] || '?').toUpperCase();
+        if (enLigne(p)) a.classList.add('on');
+        return a;
+    }
+    function choisirModeCible(mode) {
+        modeCible = mode;
+        el.cibleModes.forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); });
+        el.ciblePick.hidden = mode !== 'choix';
+        if (mode === 'choix') { dessinerCibles(); el.cibleSearch.focus({ preventScroll: true }); }
+        majApercuDev();
+    }
+    function basculerCible(p) {
+        if (ciblesChoisies.has(p)) ciblesChoisies.delete(p); else ciblesChoisies.add(p);
+        dessinerCibles(); majApercuDev();
+    }
+    function dessinerCibles() {
+        if (!el.cibleList || typeof usersMap === 'undefined') return;
+        Array.from(ciblesChoisies).forEach(p => { if (!usersMap[p]) ciblesChoisies.delete(p); });   // compte supprimé
+        // Puces des personnes choisies
+        el.cibleChips.innerHTML = '';
+        if (!ciblesChoisies.size) {
+            const v = document.createElement('small'); v.textContent = 'Personne pour l’instant : coche des joueurs ci-dessous';
+            el.cibleChips.appendChild(v);
+        }
+        Array.from(ciblesChoisies).sort((a, b) => a.localeCompare(b)).forEach(p => {
+            const c = document.createElement('button'); c.type = 'button'; c.className = 'ck-cible-chip';
+            c.title = 'Retirer ' + p; c.setAttribute('aria-label', 'Retirer ' + p);
+            const n = document.createElement('span'); n.textContent = nomAffiche(p);
+            const x = document.createElement('b'); x.textContent = '×';
+            c.append(pastilleJoueur(p), n, x);
+            c.addEventListener('click', () => basculerCible(p));
+            el.cibleChips.appendChild(c);
+        });
+        // Liste filtrée : connectés d'abord, puis ordre alphabétique
+        const q = el.cibleSearch.value.trim().toLowerCase();
+        const joueurs = Object.keys(usersMap)
+            .filter(p => !q || p.toLowerCase().includes(q) || nomAffiche(p).toLowerCase().includes(q))
+            .sort((a, b) => (enLigne(b) - enLigne(a)) || a.localeCompare(b));
+        el.cibleList.innerHTML = '';
+        if (!joueurs.length) {
+            const v = document.createElement('div'); v.className = 'ck-cible-vide'; v.textContent = 'Aucun joueur ne correspond';
+            el.cibleList.appendChild(v);
+        }
+        joueurs.forEach(p => {
+            const on = ciblesChoisies.has(p);
+            const r = document.createElement('button'); r.type = 'button'; r.className = 'ck-cible-row' + (on ? ' on' : '');
+            r.setAttribute('role', 'option'); r.setAttribute('aria-selected', on ? 'true' : 'false');
+            const nom = document.createElement('span'); nom.className = 'ck-cible-nom';
+            nom.textContent = nomAffiche(p);
+            if (nomAffiche(p) !== p) { const vrai = document.createElement('small'); vrai.textContent = p; nom.appendChild(vrai); }
+            const etatTxt = document.createElement('small'); etatTxt.className = 'ck-cible-etat'; etatTxt.textContent = enLigne(p) ? 'en ligne' : '';
+            const coche = document.createElement('span'); coche.className = 'ck-cible-check'; coche.textContent = on ? '✓' : '';
+            r.append(pastilleJoueur(p), nom, etatTxt, coche);
+            r.addEventListener('click', () => basculerCible(p));
+            el.cibleList.appendChild(r);
         });
     }
     async function lancerEvenement() {
@@ -795,14 +892,13 @@
         if (!f.lignesOk || !f.cibleOk || (f.lignes <= 0 && f.mult <= 1)) { majApercuDev(); return; }
         el.devGo.disabled = true; el.devGo.textContent = 'Lancement…';
         try {
-            const ok = await creerEvenementClicker(f);
-            if (ok) {
-                afficherNotification('Événement « ' + f.titre + ' » lancé pour ' + (f.cible || 'tout le monde'));
-                el.devTitre.value = ''; el.devLignes.value = ''; el.devMult.value = '1'; el.devCible.value = '';
-            } else afficherNotification('Événement invalide');
+            await creerEvenementClicker(f);
+            afficherNotification('Événement « ' + f.titre + ' » lancé pour ' + nomsCibles(f.cibles));
+            el.devTitre.value = ''; el.devLignes.value = ''; el.devMult.value = '1';
+            ciblesChoisies.clear(); el.cibleSearch.value = ''; choisirModeCible('tous');
         } catch (err) {
             console.error('Erreur de création d’événement :', err);
-            afficherNotification('Impossible de lancer l’événement, réessaie');
+            afficherNotification('Impossible de lancer l’événement : ' + messageErreurFirebase(err));
         }
         el.devGo.textContent = 'Lancer l’événement';
         majApercuDev();
@@ -814,13 +910,31 @@
         el.devLignes = document.getElementById('ckDevLignes');
         el.devMult = document.getElementById('ckDevMult');
         el.devDuree = document.getElementById('ckDevDuree');
-        el.devCible = document.getElementById('ckDevCible');
-        el.devPseudos = document.getElementById('ckDevPseudos');
+        el.cibleModes = Array.from(document.querySelectorAll('#ckDev .ck-cible-mode button'));
+        el.ciblePick = document.getElementById('ckCiblePick');
+        el.cibleChips = document.getElementById('ckCibleChips');
+        el.cibleSearch = document.getElementById('ckCibleSearch');
+        el.cibleList = document.getElementById('ckCibleList');
         el.devApercu = document.getElementById('ckDevApercu');
         el.devGo = document.getElementById('ckDevLancer');
         el.devList = document.getElementById('ckDevList');
         if (!el.dev) return;
-        [el.devTitre, el.devLignes, el.devCible].forEach(i => i.addEventListener('input', majApercuDev));
+        [el.devTitre, el.devLignes].forEach(i => i.addEventListener('input', majApercuDev));
+        el.cibleModes.forEach(b => b.addEventListener('click', () => choisirModeCible(b.dataset.mode)));
+        el.cibleSearch.addEventListener('input', dessinerCibles);
+        el.cibleSearch.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const premier = el.cibleList.querySelector('.ck-cible-row');   // Entrée : coche le premier résultat
+            if (premier) { premier.click(); el.cibleSearch.value = ''; dessinerCibles(); }
+        });
+        document.querySelector('#ckDev .ck-cible-tools').addEventListener('click', (e) => {
+            const b = e.target.closest('button[data-act]');
+            if (!b) return;
+            if (b.dataset.act === 'none') ciblesChoisies.clear();
+            else Object.keys(usersMap).filter(enLigne).forEach(p => ciblesChoisies.add(p));
+            dessinerCibles(); majApercuDev();
+        });
         [el.devMult, el.devDuree].forEach(i => i.addEventListener('change', majApercuDev));
         el.devLignes.addEventListener('keydown', (e) => { if (e.key === 'Enter') lancerEvenement(); });
         el.devGo.addEventListener('click', lancerEvenement);
@@ -831,7 +945,7 @@
             majApercuDev();
         });
         if (typeof redessinerEvenementsClicker !== 'undefined') {
-            redessinerEvenementsClicker = () => { if (ouvert) { sigEvt = ''; sigDev = ''; dessinerEvenements(); afficher(); } };
+            redessinerEvenementsClicker = () => { if (ouvert) { sigEvt = ''; sigDev = ''; dessinerEvenements(); afficher(); if (modeCible === 'choix' && document.activeElement !== el.cibleSearch) dessinerCibles(); } };
         }
     }
 
@@ -850,7 +964,7 @@
         palierIdx = 0;   // force une vérification des paliers déjà atteints
         ouvert = true;
         el.modal.style.display = 'flex';
-        remplirPseudosDev();
+        if (modeCible === 'choix') dessinerCibles();
         sigEvt = ''; sigDev = '';
         dessinerEvenements();
         majApercuDev();

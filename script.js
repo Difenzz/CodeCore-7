@@ -3212,49 +3212,94 @@ async function obtenirBadge(b) {
 }
 
 // ---------- Événements du Clicker (lancés par le compte Dev) ----------
-// Document partagé : workspace/clickerEvents -> { list: [{ id, titre, lignes, mult, cible, debut, fin, by }] }
+// Document partagé : workspace/clickerEvents -> { evts: { <id>: { titre, lignes, mult, cible, duree, debut, by } } }
 //   lignes : cadeau à récupérer une seule fois par joueur pendant l'événement (0 = pas de cadeau)
 //   mult   : multiplicateur de lignes (clic + production) tant que l'événement dure (1 = aucun)
-//   cible  : pseudo d'une seule personne, ou "" pour tout le monde
-// Sur le document de chaque utilisateur : clickerEventsRecus = ids des cadeaux déjà récupérés.
+//   cibles : pseudos visés, ou [] pour tout le monde
+//   recus  : pseudos qui ont déjà récupéré le cadeau (rempli par les joueurs)
+//   fini   : true quand toutes les personnes visées ont récupéré leur cadeau (événement sans boost)
+//   debut  : heure du SERVEUR (serverTimestamp) -> l'événement dure pareil pour tout le monde,
+//            même si l'horloge d'un PC est fausse.
+// Cadeaux déjà récupérés : champ clickerEventsRecus du compte + copie locale (appareil).
 const EVT_MAX_LIGNES = 1e15;
 const EVT_MULTS = [1, 2, 3, 5, 10];
 const EVT_MAX_DUREE = 7 * 24 * 3600 * 1000;
 let evenementsClicker = [];
 let evenementsVus = null;                 // ids déjà annoncés (null = premier chargement)
-const evenementsRecusLocal = new Set();   // récupérés dans cette session (avant le retour de Firestore)
+let evenementsErreur = '';                // dernière erreur de lecture (affichée au Dev)
+const evenementsRecusLocal = new Set();   // récupérés sur cet appareil (sans attendre Firestore)
 let redessinerEvenementsClicker = null;   // posé par clicker.js
 
-function nettoyerEvenement(e) {
-    if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !e.id) return null;
+// Décalage entre l'horloge de ce PC et celle du serveur (ms), mesuré à la connexion
+let decalageServeur = 0;
+function maintenantServeur() { return Date.now() + decalageServeur; }
+async function mesurerHorlogeServeur() {
+    if (!currentUserDocId) return;
+    try {
+        const ref = db.collection('users').doc(currentUserDocId);
+        const t0 = Date.now();
+        await ref.update({ clickerHorloge: firebase.firestore.FieldValue.serverTimestamp() });
+        const d = await ref.get({ source: 'server' });
+        const t1 = Date.now();
+        const s = tsMillis(d.data().clickerHorloge);
+        if (s) decalageServeur = s - (t0 + t1) / 2;
+        if (Math.abs(decalageServeur) > 60000) console.warn('Horloge de ce PC décalée de', Math.round(decalageServeur / 1000), 's : corrigé pour les événements');
+        if (redessinerEvenementsClicker) redessinerEvenementsClicker();
+        majPastilleClicker();
+    } catch (e) { console.warn("Mesure de l'heure serveur impossible :", e); }
+}
+
+function cleRecusLocale() { return 'codecore_evts_recus_' + currentUsername; }
+function chargerRecusLocaux() {
+    try { (JSON.parse(localStorage.getItem(cleRecusLocale()) || '[]') || []).forEach(id => evenementsRecusLocal.add(String(id))); } catch (e) { /* rien */ }
+}
+function memoriserRecuLocal(id) {
+    evenementsRecusLocal.add(id);
+    try { localStorage.setItem(cleRecusLocale(), JSON.stringify(Array.from(evenementsRecusLocal).slice(-200))); } catch (e) { /* rien */ }
+}
+
+function nettoyerEvenement(id, e) {
+    if (!id || !e || typeof e !== 'object') return null;
     const lignes = Math.min(EVT_MAX_LIGNES, Math.max(0, Math.floor(Number(e.lignes) || 0)));
     const mult = EVT_MULTS.includes(Number(e.mult)) ? Number(e.mult) : 1;
-    const fin = Number(e.fin) || 0;
-    if (!fin || (lignes <= 0 && mult <= 1)) return null;
+    const duree = Math.min(EVT_MAX_DUREE, Math.max(0, Number(e.duree) || 0));
+    // debut : heure serveur ; en attente d'écriture (Dev qui vient de lancer) -> estimation locale
+    const debut = tsMillis(e.debut) || maintenantServeur();
+    if (!duree || (lignes <= 0 && mult <= 1)) return null;
+    const pseudos = v => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && x).slice(0, 200);
+    const cibles = Array.isArray(e.cibles) ? pseudos(e.cibles) : (typeof e.cible === 'string' && e.cible ? [e.cible] : []);
     return {
-        id: e.id.slice(0, 40),
+        id: String(id).slice(0, 40),
         titre: String(e.titre || 'Événement').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Événement',
-        lignes, mult, fin,
-        debut: Number(e.debut) || 0,
-        cible: typeof e.cible === 'string' ? e.cible : '',
+        lignes, mult, debut, duree, fin: debut + duree,
+        cibles, recus: pseudos(e.recus), fini: e.fini === true,
         by: typeof e.by === 'string' ? e.by : ''
     };
 }
-function evenementActif(e, t) { return !!e && e.fin > (t || Date.now()); }
-function evenementPourMoi(e) { return !e.cible || e.cible === currentUsername; }
+function evenementActif(e, t) { return !!e && !e.fini && e.fin > (t || maintenantServeur()); }
+function evenementPourMoi(e) { return !e.cibles.length || e.cibles.includes(currentUsername); }
+// Événement ciblé dont toutes les personnes visées ont récupéré le cadeau
+function evenementComplet(e, recus) {
+    const r = recus || e.recus;
+    return e.cibles.length > 0 && e.lignes > 0 && e.cibles.every(p => r.includes(p));
+}
 function evenementsClickerActifs() {
-    const t = Date.now();
+    const t = maintenantServeur();
     return evenementsClicker.filter(e => evenementActif(e, t) && evenementPourMoi(e));
 }
 // Pour le panneau Dev : tous les événements en cours, y compris ceux destinés à quelqu'un d'autre
 function evenementsClickerTous() {
-    const t = Date.now();
+    const t = maintenantServeur();
     return evenementsClicker.filter(e => evenementActif(e, t));
 }
+// Fin d'un événement exprimée avec l'horloge de CE PC (pour les comptes à rebours)
+function finLocaleEvenement(e) { return e.fin - decalageServeur; }
 function evenementDejaRecu(id) {
     if (evenementsRecusLocal.has(id)) return true;
     const u = usersMap[currentUsername];
-    return !!(u && Array.isArray(u.clickerEventsRecus) && u.clickerEventsRecus.includes(id));
+    if (u && Array.isArray(u.clickerEventsRecus) && u.clickerEventsRecus.includes(id)) return true;
+    const e = evenementsClicker.find(x => x.id === id);
+    return !!(e && e.recus.includes(currentUsername));
 }
 // Plusieurs boosts en même temps : on garde le plus fort (ils ne se multiplient pas entre eux)
 function multiplicateurEvenements() {
@@ -3274,6 +3319,12 @@ function decrireEvenement(e) {
     if (e.lignes > 0) morceaux.push('+' + fmtLignesEvt(e.lignes) + ' lignes offertes');
     if (e.mult > 1) morceaux.push('lignes ×' + e.mult);
     return morceaux.join(' · ');
+}
+function messageErreurFirebase(err) {
+    const code = err && err.code ? String(err.code) : '';
+    if (code.includes('permission-denied')) return 'accès refusé par les règles Firebase';
+    if (code.includes('unavailable')) return 'hors ligne';
+    return code || (err && err.message) || 'erreur inconnue';
 }
 
 // Pastille sur le bouton Clicker tant qu'un cadeau attend d'être récupéré
@@ -3296,10 +3347,36 @@ function annoncerEvenement(e) {
     }
 }
 
+// Côté Dev : prévenu quand quelqu'un récupère un cadeau, et les événements complets sont clos
+let recusConnusDev = null;   // id -> nombre de récupérations déjà vues
+const fermetureEnCours = new Set();
+function suivreRecuperationsDev() {
+    if (!estSuperAdmin()) return;
+    const premier = !recusConnusDev;
+    if (premier) recusConnusDev = {};
+    evenementsClicker.forEach(e => {
+        const avant = recusConnusDev[e.id];
+        recusConnusDev[e.id] = e.recus.length;
+        if (!premier && avant !== undefined && e.recus.length > avant) {
+            const nouveaux = e.recus.slice(avant).filter(p => p !== currentUsername);
+            if (nouveaux.length) afficherNotification('🎁 ' + nouveaux.join(', ') + ' a récupéré le cadeau « ' + e.titre + ' »' + (e.fini ? ' · événement terminé' : ''));
+        }
+        // Tout le monde visé a récupéré : on retire l'événement de la liste
+        if ((e.fini || (evenementComplet(e) && e.mult <= 1)) && !fermetureEnCours.has(e.id)) {
+            fermetureEnCours.add(e.id);
+            terminerEvenementClicker(e.id).catch(err => { console.error(err); fermetureEnCours.delete(e.id); });
+        }
+    });
+}
+
 function ecouterEvenementsClicker() {
+    chargerRecusLocaux();
+    mesurerHorlogeServeur();
     db.collection('workspace').doc('clickerEvents').onSnapshot(d => {
-        const brut = d.exists && Array.isArray(d.data().list) ? d.data().list : [];
-        evenementsClicker = brut.map(nettoyerEvenement).filter(Boolean);
+        evenementsErreur = '';
+        const x = d.exists ? d.data({ serverTimestamps: 'estimate' }) : null;
+        const brut = x && x.evts && typeof x.evts === 'object' ? x.evts : {};
+        evenementsClicker = Object.keys(brut).map(id => nettoyerEvenement(id, brut[id])).filter(Boolean);
         const pourMoi = evenementsClickerActifs();
         if (evenementsVus) {
             pourMoi.filter(e => !evenementsVus.has(e.id) && e.by !== currentUsername).forEach(annoncerEvenement);
@@ -3307,64 +3384,65 @@ function ecouterEvenementsClicker() {
             afficherNotification('🎁 Un événement est en cours : ouvre le Clicker pour récupérer ton cadeau');
         }
         evenementsVus = new Set(evenementsClicker.map(e => e.id));
+        suivreRecuperationsDev();
         majPastilleClicker();
         if (redessinerEvenementsClicker) redessinerEvenementsClicker();
-    }, e => console.error("Erreur d'écoute des événements du Clicker:", e));
+    }, e => {
+        evenementsErreur = messageErreurFirebase(e);
+        console.error("Erreur d'écoute des événements du Clicker:", e);
+        if (redessinerEvenementsClicker) redessinerEvenementsClicker();
+    });
     // les événements expirent tout seuls : on rafraîchit la pastille de temps en temps
     setInterval(() => { majPastilleClicker(); if (redessinerEvenementsClicker) redessinerEvenementsClicker(); }, 20000);
 }
 
-// Récupère le cadeau d'un événement. Renvoie le nombre de lignes à ajouter (0 = déjà récupéré, -1 = erreur).
-// Transaction : impossible de récupérer deux fois le même cadeau, même depuis deux appareils à la fois.
+// Récupère le cadeau d'un événement. Renvoie { lignes } (0 = déjà récupéré) ou { erreur }.
 async function recevoirEvenementClicker(id) {
     const e = evenementsClickerActifs().find(x => x.id === id);
-    if (!e || !(e.lignes > 0) || !currentUserDocId) return 0;
-    if (evenementDejaRecu(id)) return 0;
-    const ref = db.collection('users').doc(currentUserDocId);
-    try {
-        const ok = await db.runTransaction(async tx => {
-            const d = await tx.get(ref);
-            const recus = d.exists && Array.isArray(d.data().clickerEventsRecus) ? d.data().clickerEventsRecus : [];
-            if (recus.includes(id)) return false;
-            tx.update(ref, { clickerEventsRecus: firebase.firestore.FieldValue.arrayUnion(id) });
-            return true;
-        });
-        evenementsRecusLocal.add(id);
-        majPastilleClicker();
-        return ok ? e.lignes : 0;
-    } catch (err) {
-        console.error('Erreur de récupération du cadeau :', err);
-        return -1;
+    if (!e) return { erreur: 'événement terminé' };
+    if (!(e.lignes > 0) || evenementDejaRecu(id)) return { lignes: 0 };
+    // Noté tout de suite sur l'appareil : un double clic ne donne pas deux fois
+    memoriserRecuLocal(id);
+    majPastilleClicker();
+    if (currentUserDocId) {
+        db.collection('users').doc(currentUserDocId)
+            .update({ clickerEventsRecus: firebase.firestore.FieldValue.arrayUnion(id) })
+            .catch(err => console.error('Cadeau : impossible de le noter sur le compte :', err));
     }
+    // Noté sur l'événement : le Dev voit qui l'a récupéré. Si c'était la dernière personne visée
+    // (et qu'il n'y a pas de boost en cours), l'événement est terminé pour tout le monde.
+    const champs = { ['evts.' + id + '.recus']: firebase.firestore.FieldValue.arrayUnion(currentUsername) };
+    if (e.mult <= 1 && evenementComplet(e, e.recus.concat([currentUsername]))) champs['evts.' + id + '.fini'] = true;
+    db.collection('workspace').doc('clickerEvents').update(champs)
+        .catch(err => console.error("Cadeau : impossible de le noter sur l'événement :", err));
+    return { lignes: e.lignes };
 }
 
 // --- Réservé au compte Dev ---
-async function modifierEvenementsClicker(transformer) {
-    const ref = db.collection('workspace').doc('clickerEvents');
-    await db.runTransaction(async tx => {
-        const d = await tx.get(ref);
-        const t = Date.now();
-        const liste = (d.exists && Array.isArray(d.data().list) ? d.data().list : [])
-            .map(nettoyerEvenement).filter(e => e && evenementActif(e, t));   // on profite de chaque écriture pour purger les événements finis
-        tx.set(ref, { list: transformer(liste).slice(-20) });
-    });
-}
 async function creerEvenementClicker(o) {
-    if (!estSuperAdmin()) return false;
-    const t = Date.now();
-    const duree = Math.min(EVT_MAX_DUREE, Math.max(60000, Number(o.duree) || 0));
-    const ev = nettoyerEvenement({
-        id: t.toString(36) + Math.random().toString(36).slice(2, 7),
-        titre: o.titre, lignes: o.lignes, mult: o.mult, cible: o.cible || '',
-        debut: t, fin: t + duree, by: currentUsername
-    });
-    if (!ev) return false;
-    await modifierEvenementsClicker(liste => liste.concat([ev]));
+    if (!estSuperAdmin()) throw new Error('réservé au compte Dev');
+    const id = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const ev = {
+        titre: String(o.titre || 'Événement').slice(0, 60),
+        lignes: Math.min(EVT_MAX_LIGNES, Math.max(0, Math.floor(Number(o.lignes) || 0))),
+        mult: EVT_MULTS.includes(Number(o.mult)) ? Number(o.mult) : 1,
+        cibles: (Array.isArray(o.cibles) ? o.cibles : []).filter(p => typeof p === 'string' && p).slice(0, 200),
+        recus: [],
+        duree: Math.min(EVT_MAX_DUREE, Math.max(60000, Number(o.duree) || 0)),
+        debut: firebase.firestore.FieldValue.serverTimestamp(),
+        by: currentUsername
+    };
+    if (ev.lignes <= 0 && ev.mult <= 1) throw new Error('rien à offrir');
+    // On en profite pour supprimer les événements terminés
+    const evts = { [id]: ev };
+    const t = maintenantServeur();
+    evenementsClicker.forEach(x => { if (!evenementActif(x, t)) evts[x.id] = firebase.firestore.FieldValue.delete(); });
+    await db.collection('workspace').doc('clickerEvents').set({ evts }, { merge: true });
     return true;
 }
 async function terminerEvenementClicker(id) {
-    if (!estSuperAdmin()) return false;
-    await modifierEvenementsClicker(liste => liste.filter(e => e.id !== id));
+    if (!estSuperAdmin()) throw new Error('réservé au compte Dev');
+    await db.collection('workspace').doc('clickerEvents').set({ evts: { [id]: firebase.firestore.FieldValue.delete() } }, { merge: true });
     return true;
 }
 

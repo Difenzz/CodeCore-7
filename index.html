@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20261203b">
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -495,11 +495,6 @@
                             <option value="604800000">7 jours</option>
                         </select>
                     </label>
-                    <label class="ck-dev-field">
-                        <span>Pour</span>
-                        <input id="ckDevCible" type="text" list="ckDevPseudos" placeholder="Tout le monde" autocomplete="off">
-                        <datalist id="ckDevPseudos"></datalist>
-                    </label>
                 </div>
                 <div class="ck-dev-quick" id="ckDevQuick" aria-label="Montants rapides">
                     <button type="button" data-v="10000">10 k</button>
@@ -507,6 +502,22 @@
                     <button type="button" data-v="1000000">1 M</button>
                     <button type="button" data-v="100000000">100 M</button>
                     <button type="button" data-v="1000000000">1 Md</button>
+                </div>
+                <div class="ck-dev-field ck-cible">
+                    <span id="ckCibleLabel">Pour</span>
+                    <div class="ck-cible-mode" role="radiogroup" aria-labelledby="ckCibleLabel">
+                        <button type="button" role="radio" data-mode="tous" aria-checked="true" class="on">🌍 Tout le monde</button>
+                        <button type="button" role="radio" data-mode="choix" aria-checked="false">👤 Choisir des personnes</button>
+                    </div>
+                    <div class="ck-cible-pick" id="ckCiblePick" hidden>
+                        <div class="ck-cible-chips" id="ckCibleChips"></div>
+                        <div class="ck-cible-tools">
+                            <input id="ckCibleSearch" type="search" placeholder="Rechercher un pseudo…" autocomplete="off" aria-label="Rechercher un pseudo">
+                            <button type="button" data-act="online">Les connectés</button>
+                            <button type="button" data-act="none">Vider</button>
+                        </div>
+                        <div class="ck-cible-list" id="ckCibleList" role="listbox" aria-multiselectable="true" aria-label="Joueurs"></div>
+                    </div>
                 </div>
                 <div class="ck-dev-row">
                     <small id="ckDevApercu"></small>
@@ -571,8 +582,8 @@
     </div>
 </div>
 
-<script src="script.js"></script>
-<script src="clicker.js"></script>
-<script src="mobile.js"></script>
+<script src="script.js?v=20261203b"></script>
+<script src="clicker.js?v=20261203b"></script>
+<script src="mobile.js?v=20261203b"></script>
 </body>
 </html>
